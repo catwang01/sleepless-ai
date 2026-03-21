@@ -57,7 +57,7 @@ TASK_CANCELLED_HISTORY_ENTRY = "[system] 用户取消了输入"
 def prompt_task() -> str | None:
     while True:
         try:
-            raw = prompt_input("task> ", profile="task")
+            raw = prompt_input("user> ", profile="task")
         except KeyboardInterrupt:
             append_prompt_history("task", TASK_CANCELLED_HISTORY_ENTRY)
             print("\nInput cancelled. Enter a new task, or Ctrl+D to exit.")
@@ -578,7 +578,7 @@ def prompt_next_task_after_done() -> str | None:
     print("Enter a new task to continue, or type 'exit' to stop.")
     while True:
         try:
-            raw = prompt_input("manager> ", profile="manager")
+            raw = prompt_input("user> ", profile="manager")
         except (EOFError, KeyboardInterrupt):
             return None
         user_input = raw.strip()
@@ -594,7 +594,7 @@ def build_round_messages(task: str, codex_result: dict[str, Any], decision: dict
     codex_content = codex_result.get("final_message") or "\n".join(str(codex_result.get("stderr", "")).splitlines()[-20:])
     return [
         {"role": "user", "content": task},
-        {"role": "subagent", "content": codex_content or "[empty]"},
+        {"role": "main agent", "content": codex_content or "[empty]"},
         {"role": "main agent", "content": json.dumps(decision, ensure_ascii=False)},
     ]
 
