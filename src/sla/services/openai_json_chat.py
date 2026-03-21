@@ -73,7 +73,7 @@ def parse_response(response: str) -> dict[str, Any]:
         thinking = payload.get("thinking")
         return {
             "thinking": thinking if isinstance(thinking, str) else "",
-            "data": payload.get("data"),
+            "data": payload.get("data", payload),
         }
 
     think_segments = [segment.strip() for segment in THINK_TAG_RE.findall(response) if segment.strip()]
@@ -86,14 +86,7 @@ def parse_response(response: str) -> dict[str, Any]:
     thinking = "\n".join(part for part in thinking_parts if part).strip()
     text = text_without_thinking_lines.strip()
 
-    return {
-        "thinking": thinking,
-        "text": text,
-    }
-
-
-def parseResponse(response: str) -> dict[str, Any]:
-    return parse_response(response)
+    return {"thinking": thinking, "text": text}
 
 
 def chat_with_json_extraction(model: str, messages: list, temperature: float = 0.7, **kwargs) -> tuple:
@@ -105,7 +98,14 @@ def chat_with_json_extraction(model: str, messages: list, temperature: float = 0
     if not think_segments:
         return response, None
 
-    if len(think_segments) == 1:
-        return response, json.loads(think_segments[0])
+    parsed_results: list[Any] = []
+    for segment in think_segments:
+        parsed = parse_response(segment)
+        if "data" in parsed:
+            parsed_results.append(parsed["data"])
+        else:
+            parsed_results.append(parsed)
 
-    return response, [json.loads(segment) for segment in think_segments]
+    if len(parsed_results) == 1:
+        return response, parsed_results[0]
+    return response, parsed_results
