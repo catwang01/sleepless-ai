@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import mimetypes
 import re
 import subprocess
@@ -69,6 +70,16 @@ TOKEN_USAGE_ALIASES = {
 }
 _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
+LOGGER = logging.getLogger(__name__)
+
+
+def _configure_logging(verbose: bool) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.WARNING,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        force=True,
+    )
 
 
 def _new_activity_summary() -> dict[str, Any]:
@@ -246,6 +257,7 @@ def run_codex_exec(
     resume_session_id: str | None = None,
     worktree_session: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    LOGGER.debug("Starting codex exec for task length=%s", len(task))
     normalized_resume_session_id = None
     if isinstance(resume_session_id, str) and resume_session_id.strip():
         normalized_resume_session_id = resume_session_id.strip()
@@ -261,6 +273,7 @@ def run_codex_exec(
                 worktree_info["session_id"] = normalized_resume_session_id
             worktree_initialized = True
         run_repo_path = Path(worktree_info["path"])
+        LOGGER.debug("Using codex worktree path=%s branch=%s", worktree_info.get("path"), worktree_info.get("branch"))
 
     with tempfile.NamedTemporaryFile(delete=False) as fh:
         output_file = Path(fh.name)
@@ -274,6 +287,7 @@ def run_codex_exec(
         skip_git_repo_check=skip_git_repo_check,
         resume_session_id=normalized_resume_session_id,
     )
+    LOGGER.debug("Built codex command: %s", cmd)
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
     activity = _new_activity_summary()
     def _emit_stdout(line: str) -> None:
@@ -337,6 +351,7 @@ def run_codex_exec(
         commit_result["initialized"] = worktree_initialized
         result["worktree"] = commit_result
         result["worktree_session"] = worktree_info
+    LOGGER.info("Codex exec finished with returncode=%s session_id=%s", returncode, session_id or "missing")
     return result
 
 
@@ -402,8 +417,10 @@ def _prepare_codex_worktree(repo_path: Path) -> dict[str, str]:
         add_cmd.append(source_branch)
     add_result = _git_cmd(add_cmd, cwd=repo_path)
     if add_result.returncode != 0:
+        LOGGER.error("Failed to create codex worktree: %s", add_result.stderr.strip())
         raise RuntimeError(f"failed to create codex worktree: {add_result.stderr.strip()}")
 
+    LOGGER.debug("Created codex worktree path=%s branch=%s", worktree_path, branch)
     return {"path": str(worktree_path), "branch": branch}
 
 
@@ -584,6 +601,7 @@ def _generate_commit_message_from_staged_diff(
             temperature=0,
         )
     except Exception:  # noqa: BLE001 - best effort generation
+        LOGGER.exception("Commit message generation failed")
         return None
 
     return _normalize_commit_message((resp.choices[0].message.content or "").strip())
@@ -773,6 +791,7 @@ def resolve_resume_session_id(resume_value: str | None) -> str | None:
     candidate = Path(value).expanduser()
     if candidate.exists() and candidate.is_file():
         resolved = read_latest_session_id_from_conversation_log(candidate)
+        LOGGER.debug("Resolved resume session id from %s: %s", candidate, resolved or "missing")
         if resolved:
             return resolved
         return None
@@ -805,6 +824,7 @@ def judge_next_step(
         )
         content = (resp.choices[0].message.content or "").strip()
     except Exception as exc:  # noqa: BLE001
+        LOGGER.exception("Judge request failed")
         print(f"[Judge] request failed: {type(exc).__name__}: {exc}")
         return {
             "done": False,
@@ -867,6 +887,7 @@ def main_agent_prepare_task(
         rewritten = (resp.choices[0].message.content or "").strip()
         return rewritten or user_task
     except Exception:
+        LOGGER.exception("Main agent task rewrite failed, fallback to user task")
         return user_task
 
 
@@ -1001,6 +1022,11 @@ def _resolve_commit_message_model(manager_model: str | None, manager_models: lis
 
 def _build_run_parser(name: str, *, with_resume_option: bool) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Enable verbose logs (DEBUG). Default only shows WARNING/ERROR logs.",
+    )
     parser.add_argument("--config", default=".sla/config.json", help="JSON/JSON5 config path.")
     parser.add_argument("--task", default=None, help="Initial task. If omitted, read from stdin prompt.")
     parser.add_argument("--repo-path", default=None, help="Path where codex exec runs.")
@@ -1043,6 +1069,11 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
 
     init_parser = subparsers.add_parser("init", help="Generate a starter config file.")
+    init_parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Enable verbose logs (DEBUG). Default only shows WARNING/ERROR logs.",
+    )
     init_parser.add_argument("--output", default=".sla/config.json", help="Path to write config file.")
     init_parser.add_argument("--agents-output", default=".sla/AGENTS.md", help="Path to write AGENTS.md file.")
     init_parser.add_argument("--force", action="store_true", help="Overwrite existing target file.")
@@ -1121,6 +1152,8 @@ def _run_loop(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = _build_parser()
     args = _parse_args_with_parser(parser)
+    _configure_logging(bool(getattr(args, "verbose", False)))
+    LOGGER.debug("CLI command selected: %s", getattr(args, "command", None))
     if args.command == "help":
         parser.print_help()
         return 0
