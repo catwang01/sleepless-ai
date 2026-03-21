@@ -26,15 +26,29 @@ function roundMessages(item) {
 
 function normalizeRole(role) {
   const value = (role || '').toLowerCase();
-  if (value === 'agent' || value === 'subagent') return 'mainagent';
-  if (value === 'main agent') return 'mainagent';
+  if (value === 'agent' || value === 'main agent' || value === 'mainagent') return 'mainagent';
+  if (value === 'subagent') return 'subagent';
   if (value === 'user') return 'user';
   return '';
+}
+
+function filterRoundMessagesByLoop(item, loopMode) {
+  const messages = roundMessages(item);
+  if (loopMode === 'subagent') {
+    const filtered = messages.filter((msg) => normalizeRole(msg.role) !== 'mainagent');
+    return filtered.length > 0 ? filtered : messages;
+  }
+  if (loopMode === 'mainagent') {
+    const filtered = messages.filter((msg) => normalizeRole(msg.role) !== 'subagent');
+    return filtered.length > 0 ? filtered : messages;
+  }
+  return messages;
 }
 
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [loopMode, setLoopMode] = useState('mainagent');
   const rounds = useMemo(() => data?.rounds ?? [], [data]);
 
   useEffect(() => {
@@ -82,7 +96,9 @@ function App() {
   return (
     <div className="page">
       <header className="top">
-        <h1>Codex Loop Conversation Viewer</h1>
+        <div className="top-title-row">
+          <h1>Codex Loop Conversation Viewer</h1>
+        </div>
         <div className="meta-grid">
           <p>
             <span>Repo</span>
@@ -120,7 +136,7 @@ function App() {
             </div>
 
             {filterRoundMessagesByLoop(item, loopMode).map((msg, idx) => (
-              <section key={`${item.round}-${idx}`}>
+              <section className="message-block" key={`${item.round}-${idx}`}>
                 <h3>{msg.role}</h3>
                 <pre>{msg.content || '[empty]'}</pre>
               </section>
