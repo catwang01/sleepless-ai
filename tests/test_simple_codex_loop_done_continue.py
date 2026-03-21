@@ -308,7 +308,7 @@ def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_
     assert dispatched_tasks == ["MAIN::original user task"]
 
 
-def test_main_merges_worktree_when_judge_allows_merge(monkeypatch, tmp_path: Path) -> None:
+def test_main_does_not_auto_merge_when_judge_allows_merge(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     prompts = iter(["initial task", "exit"])
     merge_calls: list[dict[str, object]] = []
@@ -366,8 +366,7 @@ def test_main_merges_worktree_when_judge_allows_merge(monkeypatch, tmp_path: Pat
     exit_code = module.main()
 
     assert exit_code == 0
-    assert len(merge_calls) == 1
-    assert merge_calls[0]["worktree_session"]["branch"] == "codex-loop-1"
+    assert merge_calls == []
 
 
 def test_main_merges_worktree_when_user_inputs_merge_command(monkeypatch, tmp_path: Path) -> None:
