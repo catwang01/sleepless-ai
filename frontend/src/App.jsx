@@ -12,6 +12,18 @@ function StatusChip({ code }) {
   return <span className={`chip ${ok ? 'ok' : 'err'}`}>{ok ? 'codex ok' : `codex rc=${code}`}</span>;
 }
 
+function roundMessages(item) {
+  if (Array.isArray(item.messages) && item.messages.length > 0) {
+    return item.messages;
+  }
+  const codexContent = item.codex_final_message || item.codex_stderr_tail || '[empty]';
+  return [
+    { role: 'user', content: item.task || '' },
+    { role: 'agent', content: codexContent },
+    { role: 'main agent', content: JSON.stringify(item.judge_decision ?? {}, null, 2) },
+  ];
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -60,28 +72,21 @@ function App() {
           <pre>{data?.goal ?? '-'}</pre>
         </section>
 
-        {rounds.map((item) => {
-          const codexContent = item.codex_final_message || item.codex_stderr_tail || '[empty]';
-          return (
+        {rounds.map((item) => (
             <article className="card" key={item.round}>
               <div className="row">
                 <h2>Round {item.round}</h2>
                 <StatusChip code={item.codex_returncode} />
               </div>
 
-              <h3>Task</h3>
-              <pre>{item.task}</pre>
-
-              <h3>Codex Output</h3>
-              <pre>{codexContent}</pre>
-
-              <details>
-                <summary>Judge Decision</summary>
-                <pre>{JSON.stringify(item.judge_decision ?? {}, null, 2)}</pre>
-              </details>
+              {roundMessages(item).map((msg, idx) => (
+                <section key={`${item.round}-${idx}`}>
+                  <h3>{msg.role}</h3>
+                  <pre>{msg.content || '[empty]'}</pre>
+                </section>
+              ))}
             </article>
-          );
-        })}
+          ))}
 
         <footer>Total rounds: {rounds.length}</footer>
       </main>

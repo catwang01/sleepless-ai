@@ -42,6 +42,7 @@ class ManagerRuntime:
 
 def _worker_result_payload(result: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
+        "role": "agent",
         "worker_id": result.worker_id,
         "session_id": result.session_id,
         "session_id_missing": result.session_id_missing,
