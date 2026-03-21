@@ -90,6 +90,46 @@ sla run --config .sla/config.json --codex-model gpt-5.4-mini --judge-model gpt-5
 - If `repo_path` is a git repo and `workers.use_git_worktree=true`, each round runs in an isolated worktree and merges back.
 - By default, conversation logs are written into `.sla/sessions`.
 
+## Zsh Statusline (worktree + token counter)
+
+This repo includes `scripts/worktree_token_status.zsh` for prompt status display:
+
+- Worktree name: auto-detected from the current Git worktree (`main` for primary checkout).
+- Token total: reads/writes a local counter file (default: `${XDG_STATE_HOME:-$HOME/.local/state}/sla/token_count`).
+
+Add to `~/.zshrc`:
+
+```zsh
+source /absolute/path/to/sleepless-ai/scripts/worktree_token_status.zsh
+
+# Optional: use a custom counter file
+# export SLA_TOKEN_COUNTER_FILE="$HOME/.cache/sla/tokens.total"
+
+setopt PROMPT_SUBST
+RPROMPT='$(sla_prompt_statusline)'
+```
+
+Token update APIs (for external command/API hook):
+
+```zsh
+# absolute update: set total to 1250
+sla_token_set 1250
+
+# delta update: add 73 to current total
+sla_token_add 73
+
+# read current total
+sla_token_get
+```
+
+Prompt output format:
+
+```text
+[worktree: main] [tokens: 1250]
+```
+
+Since `RPROMPT` is evaluated each prompt refresh, changing directories across worktrees updates the worktree name automatically.
+
 ## Conversation UI (React + Vite)
 
 The loop script can serve a standalone React frontend (not inline HTML) that reads data from `/api/conversation`.
