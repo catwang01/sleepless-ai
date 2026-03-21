@@ -17,6 +17,7 @@ class RunLoopDeps:
     resolve_resume_session_id: Any
     prompt_task: Any
     run_codex_exec: Any
+    merge_codex_worktree: Any
     freeze_activity_summary: Any
     new_activity_summary: Any
     format_activity_summary: Any
@@ -83,6 +84,22 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
 
     final_status = "no_task"
     exit_code = 1
+    worktree_session: dict[str, Any] | None = None
+
+    def _merge_if_requested(trigger: str) -> None:
+        nonlocal worktree_session
+        merge_result = deps.merge_codex_worktree(
+            base_repo_path=repo_path,
+            worktree_session=worktree_session,
+        )
+        if merge_result.get("merged"):
+            print(f"[Worktree] merged by {trigger}: {merge_result.get('merged_branch')}")
+            worktree_session = None
+            return
+        if merge_result.get("skipped"):
+            print(f"[Worktree] merge skipped by {trigger}: {merge_result.get('reason')}")
+            return
+        print(f"[Worktree] merge failed by {trigger}: {json.dumps(merge_result, ensure_ascii=False)}")
 
     while True:
         task = next_task_seed if next_task_seed is not None else deps.prompt_task()
@@ -94,6 +111,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             final_status = "stopped_by_user"
             exit_code = 0
             break
+        if task.strip() == "/merge":
+            _merge_if_requested("/merge")
+            continue
 
         goal = task
         current_task = deps.main_agent_prepare_task(
@@ -124,7 +144,10 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     commit_message_base_url=base_url,
                     commit_message_model=commit_message_model,
                     resume_session_id=active_session_id,
+                    worktree_session=worktree_session,
                 )
+                if isinstance(codex_result.get("worktree_session"), dict):
+                    worktree_session = codex_result["worktree_session"]
                 if codex_result["session_id"]:
                     active_session_id = codex_result["session_id"]
                 print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
@@ -160,20 +183,30 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                 }
                 rounds.append(round_record)
 
+                if bool(decision.get("allow_merge")):
+                    _merge_if_requested("allow_merge")
+
                 if decision["done"]:
-                    next_goal = deps.prompt_next_task_after_done()
-                    if next_goal is None:
-                        final_status = "done"
-                        exit_code = 0
+                    while True:
+                        next_goal = deps.prompt_next_task_after_done()
+                        if next_goal is None:
+                            final_status = "done"
+                            exit_code = 0
+                            break
+                        if next_goal.strip() == "/merge":
+                            _merge_if_requested("/merge")
+                            continue
+                        goal = next_goal
+                        current_task = deps.main_agent_prepare_task(
+                            client=client,
+                            manager_model=manager_model,
+                            user_task=next_goal,
+                            goal=goal,
+                        )
+                        print(f"[Main Agent] task for codex:\n{current_task}")
                         break
-                    goal = next_goal
-                    current_task = deps.main_agent_prepare_task(
-                        client=client,
-                        manager_model=manager_model,
-                        user_task=next_goal,
-                        goal=goal,
-                    )
-                    print(f"[Main Agent] task for codex:\n{current_task}")
+                    if final_status == "done":
+                        break
                     continue
 
                 next_task = decision.get("next_task", "").strip()

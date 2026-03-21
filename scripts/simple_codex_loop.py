@@ -36,12 +36,14 @@ Return JSON only:
 {
   "done": boolean,
   "next_task": string,
-  "reason": string
+  "reason": string,
+  "allow_merge": boolean
 }
 
 Rules:
 - done=true only when the goal is achieved with no meaningful next action.
 - if done=false, next_task must be concrete and actionable.
+- allow_merge=true only when it is safe and desired to merge worktree changes now.
 - do not include markdown.
 """
 MAIN_AGENT_SYSTEM_PROMPT = """You are the main planning agent for a coding worker.
@@ -239,11 +241,15 @@ def run_codex_exec(
     commit_message_base_url: str | None = None,
     commit_message_model: str | None = None,
     resume_session_id: str | None = None,
+    worktree_session: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    worktree_info: dict[str, Any] | None = None
+    worktree_info: dict[str, Any] | None = worktree_session
     run_repo_path = repo_path
+    worktree_initialized = False
     if use_git_worktree and _is_git_repo(repo_path):
-        worktree_info = _prepare_codex_worktree(repo_path)
+        if worktree_info is None:
+            worktree_info = _prepare_codex_worktree(repo_path)
+            worktree_initialized = True
         run_repo_path = Path(worktree_info["path"])
 
     with tempfile.NamedTemporaryFile(delete=False) as fh:
@@ -307,8 +313,7 @@ def run_codex_exec(
         "activity_summary": _freeze_activity_summary(activity),
     }
     if worktree_info is not None:
-        finalize_result = _finalize_codex_worktree(
-            base_repo_path=repo_path,
+        commit_result = _commit_codex_worktree_changes(
             worktree_path=Path(worktree_info["path"]),
             branch=worktree_info["branch"],
             commit_message=None,
@@ -316,7 +321,9 @@ def run_codex_exec(
             commit_message_base_url=commit_message_base_url,
             commit_message_model=commit_message_model,
         )
-        result["worktree"] = finalize_result
+        commit_result["initialized"] = worktree_initialized
+        result["worktree"] = commit_result
+        result["worktree_session"] = worktree_info
     return result
 
 
@@ -361,8 +368,7 @@ def _prepare_codex_worktree(repo_path: Path) -> dict[str, str]:
     return {"path": str(worktree_path), "branch": branch}
 
 
-def _finalize_codex_worktree(
-    base_repo_path: Path,
+def _commit_codex_worktree_changes(
     worktree_path: Path,
     branch: str,
     commit_message: str | None,
@@ -373,7 +379,7 @@ def _finalize_codex_worktree(
     status = _git_cmd(["status", "--porcelain"], cwd=worktree_path)
     if status.returncode != 0:
         return {
-            "finalized": False,
+            "prepared": False,
             "error": "git status failed",
             "returncode": status.returncode,
             "stderr": status.stderr,
@@ -385,7 +391,7 @@ def _finalize_codex_worktree(
         add_result = _git_cmd(["add", "-A"], cwd=worktree_path)
         if add_result.returncode != 0:
             return {
-                "finalized": False,
+                "prepared": False,
                 "error": "git add failed",
                 "returncode": add_result.returncode,
                 "stderr": add_result.stderr,
@@ -403,7 +409,7 @@ def _finalize_codex_worktree(
         commit_result = _git_cmd(["commit", "-m", resolved_message], cwd=worktree_path)
         if commit_result.returncode != 0:
             return {
-                "finalized": False,
+                "prepared": False,
                 "error": "git commit failed",
                 "returncode": commit_result.returncode,
                 "stderr": commit_result.stderr,
@@ -413,20 +419,45 @@ def _finalize_codex_worktree(
                 "commit_message_source": source,
             }
 
-        merge_result = _git_cmd(["merge", "--no-ff", "--no-edit", branch], cwd=base_repo_path)
-        if merge_result.returncode != 0:
-            return {
-                "finalized": False,
-                "error": "git merge failed",
-                "returncode": merge_result.returncode,
-                "stderr": merge_result.stderr,
-                "branch": branch,
-            }
+    return {
+        "prepared": True,
+        "committed": bool(status.stdout.strip()),
+        "branch": branch,
+        "worktree_path": str(worktree_path),
+        "commit_message": resolved_message if status.stdout.strip() else None,
+        "commit_message_source": source if status.stdout.strip() else None,
+    }
+
+
+def merge_codex_worktree(
+    base_repo_path: Path,
+    worktree_session: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if worktree_session is None:
+        return {"merged": False, "skipped": True, "reason": "no_active_worktree"}
+
+    worktree_path_value = worktree_session.get("path")
+    branch = worktree_session.get("branch")
+    if not isinstance(worktree_path_value, str) or not worktree_path_value.strip():
+        return {"merged": False, "skipped": True, "reason": "missing_worktree_path"}
+    if not isinstance(branch, str) or not branch.strip():
+        return {"merged": False, "skipped": True, "reason": "missing_worktree_branch"}
+
+    worktree_path = Path(worktree_path_value)
+    merge_result = _git_cmd(["merge", "--no-ff", "--no-edit", branch], cwd=base_repo_path)
+    if merge_result.returncode != 0:
+        return {
+            "merged": False,
+            "error": "git merge failed",
+            "returncode": merge_result.returncode,
+            "stderr": merge_result.stderr,
+            "branch": branch,
+        }
 
     remove_result = _git_cmd(["worktree", "remove", str(worktree_path), "--force"], cwd=base_repo_path)
     if remove_result.returncode != 0:
         return {
-            "finalized": False,
+            "merged": False,
             "error": "git worktree remove failed",
             "returncode": remove_result.returncode,
             "stderr": remove_result.stderr,
@@ -435,12 +466,9 @@ def _finalize_codex_worktree(
         }
 
     return {
-        "finalized": True,
-        "committed": bool(status.stdout.strip()),
+        "merged": True,
         "merged_branch": branch,
         "removed_worktree_path": str(worktree_path),
-        "commit_message": resolved_message if status.stdout.strip() else None,
-        "commit_message_source": source if status.stdout.strip() else None,
     }
 
 
@@ -718,6 +746,7 @@ def judge_next_step(
             "done": False,
             "next_task": "Continue from previous result, fix any blocking errors, and report concrete progress.",
             "reason": f"judge_request_failed: {exc}",
+            "allow_merge": False,
         }
 
     data: dict[str, Any]
@@ -741,6 +770,8 @@ def judge_next_step(
         data["next_task"] = "Continue from previous result, fix issues, and move toward finishing the original goal."
     if not isinstance(data.get("reason"), str):
         data["reason"] = "judge_returned_non_json_or_empty"
+    if not isinstance(data.get("allow_merge"), bool):
+        data["allow_merge"] = False
     return data
 
 
@@ -921,6 +952,7 @@ def _run_loop(args: argparse.Namespace) -> int:
         resolve_resume_session_id=resolve_resume_session_id,
         prompt_task=prompt_task,
         run_codex_exec=run_codex_exec,
+        merge_codex_worktree=merge_codex_worktree,
         freeze_activity_summary=_freeze_activity_summary,
         new_activity_summary=_new_activity_summary,
         format_activity_summary=_format_activity_summary,
