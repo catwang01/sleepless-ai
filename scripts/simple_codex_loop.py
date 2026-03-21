@@ -173,17 +173,15 @@ def run_codex_exec(
     with tempfile.NamedTemporaryFile(delete=False) as fh:
         output_file = Path(fh.name)
 
-    cmd = [codex_bin, "exec", "--json", "-o", str(output_file)]
-    if skip_git_repo_check:
-        cmd.append("--skip-git-repo-check")
-    if full_auto:
-        cmd.append("--full-auto")
-    if codex_model:
-        cmd += ["-m", codex_model]
-    if resume_session_id:
-        cmd += ["resume", resume_session_id, task]
-    else:
-        cmd.append(task)
+    cmd = _CODEX_SERVICE.build_exec_command(
+        codex_bin=codex_bin,
+        output_file=output_file,
+        prompt=task,
+        model=codex_model,
+        full_auto=full_auto,
+        skip_git_repo_check=skip_git_repo_check,
+        resume_session_id=resume_session_id,
+    )
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
 
     try:
