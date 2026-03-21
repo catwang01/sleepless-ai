@@ -121,8 +121,9 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert saved_payload["presentation"]["sla_session_id"] == saved_payload["sla_session_id"]
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"
-    assert saved_payload["session"]["turns"][0]["user_message"] == "initial task"
-    assert saved_payload["session"]["turns"][0]["ai_reply"] == "ok"
+    assert saved_payload["session"]["entries"]["entry_1"]["content"] == "initial task"
+    assert saved_payload["session"]["entries"]["entry_3"]["content"] == "ok"
+    assert saved_payload["session"]["entries"]["entry_3"]["nested_dialogues"]["dialogue_1"]["role"] == "user"
     assert saved_payload["session"]["metadata"]["round_count"] == 2
 
 
@@ -190,7 +191,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11}
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"
-    assert saved_payload["session"]["turns"][0]["user_message"] == "retry task"
+    assert saved_payload["session"]["entries"]["entry_1"]["content"] == "retry task"
 
 
 def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Path) -> None:
@@ -461,3 +462,96 @@ def test_judge_next_step_fallback_contains_user_prompt() -> None:
 
     assert isinstance(decision.get("user_prompt"), str)
     assert decision["user_prompt"]
+
+
+def test_main_agent_prepare_task_uses_model_history() -> None:
+    module = _load_module()
+    history = module.ModelHistoryManager(max_messages=4)
+    history.add_message(role="user", content="older-user")
+    history.add_message(role="assistant", content="older-assistant")
+    captured: dict[str, object] = {}
+
+    class _FakeClient:
+        class _Chat:
+            class _Completions:
+                @staticmethod
+                def create(**kwargs):
+                    captured.update(kwargs)
+                    return SimpleNamespace(
+                        choices=[SimpleNamespace(message=SimpleNamespace(content="rewritten task"))]
+                    )
+
+            completions = _Completions()
+
+        chat = _Chat()
+
+    result = module.main_agent_prepare_task(
+        client=_FakeClient(),
+        manager_model="gpt-5.4-mini",
+        user_task="raw task",
+        goal="goal",
+        history_manager=history,
+        history_limit=2,
+    )
+
+    assert result == "rewritten task"
+    sent_messages = captured["messages"]
+    assert isinstance(sent_messages, list)
+    assert sent_messages[0]["role"] == "system"
+    assert sent_messages[1:] == [
+        {"role": "user", "content": "older-user"},
+        {"role": "assistant", "content": "older-assistant"},
+        {"role": "user", "content": '{"goal": "goal", "user_task": "raw task"}'},
+    ]
+    assert history.get_recent(2) == [
+        {"role": "user", "content": '{"goal": "goal", "user_task": "raw task"}'},
+        {"role": "assistant", "content": "rewritten task"},
+    ]
+
+
+def test_judge_next_step_uses_model_history() -> None:
+    module = _load_module()
+    history = module.ModelHistoryManager(max_messages=4)
+    history.add_message(role="user", content="judge-user-1")
+    history.add_message(role="assistant", content="judge-assistant-1")
+    captured: dict[str, object] = {}
+
+    class _FakeClient:
+        class _Chat:
+            class _Completions:
+                @staticmethod
+                def create(**kwargs):
+                    captured.update(kwargs)
+                    return SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                message=SimpleNamespace(
+                                    content='{"done": true, "next_task": "", "reason": "ok", "allow_merge": false}'
+                                )
+                            )
+                        ]
+                    )
+
+            completions = _Completions()
+
+        chat = _Chat()
+
+    decision = module.judge_next_step(
+        client=_FakeClient(),
+        judge_model="gpt-5.4-mini",
+        goal="goal",
+        last_task="task",
+        codex_result={"returncode": 0, "final_message": "ok", "stderr": ""},
+        history_manager=history,
+        history_limit=2,
+    )
+
+    assert decision["done"] is True
+    sent_messages = captured["messages"]
+    assert isinstance(sent_messages, list)
+    assert sent_messages[0]["role"] == "system"
+    assert sent_messages[1]["content"] == "judge-user-1"
+    assert sent_messages[2]["content"] == "judge-assistant-1"
+    assert sent_messages[3]["role"] == "user"
+    assert '"goal": "goal"' in sent_messages[3]["content"]
+    assert history.get_recent(2)[1]["role"] == "assistant"

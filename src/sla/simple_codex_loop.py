@@ -23,7 +23,7 @@ from openai import OpenAI
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
 from sla.presentation import TuiConversationRenderer, WebConversationRenderer, build_conversation_view
-from sla.services import CodexService, GitService
+from sla.services import CodexService, GitService, ModelHistoryManager
 from sla.tui import append_prompt_history, clear_prompt_statusline, prompt_input, set_prompt_statusline
 
 
@@ -805,6 +805,8 @@ def judge_next_step(
     goal: str,
     last_task: str,
     codex_result: dict[str, Any],
+    history_manager: ModelHistoryManager | None = None,
+    history_limit: int = 8,
 ) -> dict[str, Any]:
     user_payload = {
         "goal": goal,
@@ -813,14 +815,16 @@ def judge_next_step(
         "codex_final_message": codex_result["final_message"],
         "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
     }
+    user_content = json.dumps(user_payload, ensure_ascii=False)
+    messages = [{"role": "system", "content": JUDGE_SYSTEM_PROMPT}]
+    if history_manager is not None:
+        messages.extend(history_manager.get_recent(history_limit))
+    messages.append({"role": "user", "content": user_content})
     try:
         resp = client.chat.completions.create(
             model=judge_model,
             response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
-            ],
+            messages=messages,
         )
         content = (resp.choices[0].message.content or "").strip()
     except Exception as exc:  # noqa: BLE001
@@ -862,6 +866,13 @@ def judge_next_step(
             data["user_prompt"] = "Task appears complete with no further meaningful action."
         else:
             data["user_prompt"] = f"Continue with next step: {data['next_task']}"
+    if history_manager is not None:
+        history_manager.add_messages(
+            [
+                {"role": "user", "content": user_content},
+                {"role": "assistant", "content": json.dumps(data, ensure_ascii=False)},
+            ]
+        )
     return data
 
 
@@ -870,22 +881,34 @@ def main_agent_prepare_task(
     manager_model: str,
     user_task: str,
     goal: str,
+    history_manager: ModelHistoryManager | None = None,
+    history_limit: int = 8,
 ) -> str:
     payload = {
         "goal": goal,
         "user_task": user_task,
     }
+    user_content = json.dumps(payload, ensure_ascii=False)
+    messages = [{"role": "system", "content": MAIN_AGENT_SYSTEM_PROMPT}]
+    if history_manager is not None:
+        messages.extend(history_manager.get_recent(history_limit))
+    messages.append({"role": "user", "content": user_content})
     try:
         resp = client.chat.completions.create(
             model=manager_model,
-            messages=[
-                {"role": "system", "content": MAIN_AGENT_SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-            ],
+            messages=messages,
             temperature=0,
         )
         rewritten = (resp.choices[0].message.content or "").strip()
-        return rewritten or user_task
+        result = rewritten or user_task
+        if history_manager is not None:
+            history_manager.add_messages(
+                [
+                    {"role": "user", "content": user_content},
+                    {"role": "assistant", "content": result},
+                ]
+            )
+        return result
     except Exception:
         LOGGER.exception("Main agent task rewrite failed, fallback to user task")
         return user_task

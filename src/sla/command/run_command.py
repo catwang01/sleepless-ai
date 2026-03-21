@@ -11,6 +11,7 @@ from openai import OpenAI
 from pydantic import BaseModel, ConfigDict
 
 from sla.models.session import Session
+from sla.services import ModelHistoryManager
 
 
 class RunLoopDeps(BaseModel):
@@ -98,18 +99,35 @@ def _normalize_session_id(value: Any) -> str | None:
     return normalized or None
 
 
-def _build_session_turns(rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    session_turns: list[dict[str, Any]] = []
+def _build_session_entries(rounds: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    session_entries: dict[str, dict[str, Any]] = {}
+    entry_index = 1
+
+    def _next_entry_key() -> str:
+        nonlocal entry_index
+        key = f"entry_{entry_index}"
+        entry_index += 1
+        return key
+
     for round_record in rounds:
         if not isinstance(round_record, dict):
             continue
 
-        user_message = round_record.get("task")
-        ai_reply = round_record.get("codex_final_message")
-        if not isinstance(user_message, str) or not user_message.strip():
+        user_input = round_record.get("task")
+        if not isinstance(user_input, str) or not user_input.strip():
             continue
-        if not isinstance(ai_reply, str) or not ai_reply.strip():
-            ai_reply = ""
+
+        subagent_output = round_record.get("codex_final_message")
+        if not isinstance(subagent_output, str) or not subagent_output.strip():
+            subagent_output = ""
+
+        judge_decision = round_record.get("judge_decision")
+        judge_user_prompt = round_record.get("judge_user_prompt")
+        final_response = ""
+        if isinstance(judge_user_prompt, str) and judge_user_prompt.strip():
+            final_response = judge_user_prompt.strip()
+        elif isinstance(judge_decision, dict):
+            final_response = json.dumps(judge_decision, ensure_ascii=False)
 
         turn_timestamp: Any = None
         messages = round_record.get("messages")
@@ -125,18 +143,76 @@ def _build_session_turns(rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if turn_timestamp:
                     break
 
-        session_turns.append(
-            {
-                "user_message": user_message.strip(),
-                "ai_reply": ai_reply,
-                "timestamp": turn_timestamp,
-                "metadata": {
-                    "round": round_record.get("round"),
-                    "codex_returncode": round_record.get("codex_returncode"),
-                },
-            }
-        )
-    return session_turns
+        common_state = {
+            "round": round_record.get("round"),
+            "session_id": round_record.get("session_id"),
+            "codex_returncode": round_record.get("codex_returncode"),
+            "session_id_missing": round_record.get("session_id_missing"),
+        }
+
+        session_entries[_next_entry_key()] = {
+            "role": "user",
+            "content": user_input.strip(),
+            "timestamp": turn_timestamp,
+            "system_state": {
+                **common_state,
+                "phase": "user_input",
+            },
+        }
+        session_entries[_next_entry_key()] = {
+            "role": "main_agent",
+            "content": user_input.strip(),
+            "timestamp": turn_timestamp,
+            "system_state": {
+                **common_state,
+                "phase": "main_agent_output",
+            },
+        }
+
+        nested_dialogues: dict[str, dict[str, Any]] = {}
+        if isinstance(messages, list):
+            nested_idx = 1
+            for message in messages:
+                if not isinstance(message, dict):
+                    continue
+                role = message.get("role")
+                content = message.get("content")
+                if not isinstance(role, str) or not isinstance(content, str):
+                    continue
+                nested_dialogues[f"dialogue_{nested_idx}"] = {
+                    "role": role,
+                    "content": content,
+                    "timestamp": message.get("timestamp"),
+                    "system_state": {
+                        "source": "round_messages",
+                    },
+                }
+                nested_idx += 1
+
+        session_entries[_next_entry_key()] = {
+            "role": "subagent",
+            "content": subagent_output,
+            "timestamp": turn_timestamp,
+            "system_state": {
+                **common_state,
+                "phase": "subagent_message",
+                "stderr_tail": round_record.get("codex_stderr_tail"),
+            },
+            "nested_dialogues": nested_dialogues,
+        }
+        session_entries[_next_entry_key()] = {
+            "role": "main_agent",
+            "content": final_response,
+            "timestamp": turn_timestamp,
+            "system_state": {
+                **common_state,
+                "phase": "main_agent_final_response",
+                "done": judge_decision.get("done") if isinstance(judge_decision, dict) else None,
+                "next_task": judge_decision.get("next_task") if isinstance(judge_decision, dict) else None,
+            },
+        }
+
+    return session_entries
 
 
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
@@ -197,6 +273,8 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     session_round_count = 0
     statusline_total_tokens = 0
     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
+    main_agent_history = ModelHistoryManager(max_messages=30)
+    judge_history = ModelHistoryManager(max_messages=40)
 
     def _refresh_statusline() -> None:
         deps.set_prompt_statusline(
@@ -255,6 +333,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                 manager_model=manager_model,
                 user_task=task,
                 goal=goal,
+                history_manager=main_agent_history,
             )
             session_round_count = 0
             final_status = "max_rounds_reached"
@@ -311,6 +390,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         goal=goal,
                         last_task=current_task,
                         codex_result=codex_result,
+                        history_manager=judge_history,
                     )
                     print(f"[Round {round_number}] judge: {json.dumps(decision, ensure_ascii=False)}")
 
@@ -354,6 +434,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                                 manager_model=manager_model,
                                 user_task=next_goal,
                                 goal=goal,
+                                history_manager=main_agent_history,
                             )
                             print(f"[Main Agent] task for codex:\n{current_task}")
                             break
@@ -400,7 +481,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     session_payload = Session(
         session_id=latest_session_id,
         user_id=None,
-        turns=_build_session_turns(rounds),
+        entries=_build_session_entries(rounds),
         created_at=created_at,
         updated_at=created_at,
         status=final_status,

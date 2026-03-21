@@ -32,18 +32,44 @@ def test_session_model_represents_complete_conversation() -> None:
     payload = {
         "session_id": "sess_001",
         "user_id": "user_001",
-        "turns": [
-            {
-                "user_message": "hello",
-                "ai_reply": "hi there",
+        "entries": {
+            "entry_1": {
+                "role": "user",
+                "content": "hello",
                 "timestamp": "2026-03-21T00:00:00+00:00",
+                "system_state": {"phase": "user_input"},
             },
-            {
-                "user_message": "how are you?",
-                "ai_reply": "all good",
+            "entry_2": {
+                "role": "main_agent",
+                "content": "task for subagent",
+                "timestamp": "2026-03-21T00:00:00+00:00",
+                "system_state": {"phase": "main_agent_output"},
+            },
+            "entry_3": {
+                "role": "subagent",
+                "content": "subagent output",
+                "timestamp": "2026-03-21T00:00:30+00:00",
+                "system_state": {"phase": "subagent_message"},
+                "nested_dialogues": {
+                    "dialogue_1": {
+                        "role": "main_agent",
+                        "content": "step1",
+                        "system_state": {"source": "test"},
+                    },
+                    "dialogue_2": {
+                        "role": "subagent",
+                        "content": "step1-done",
+                        "system_state": {"source": "test"},
+                    },
+                },
+            },
+            "entry_4": {
+                "role": "main_agent",
+                "content": "final response",
                 "timestamp": "2026-03-21T00:01:00+00:00",
+                "system_state": {"phase": "main_agent_final_response"},
             },
-        ],
+        },
         "created_at": "2026-03-21T00:00:00+00:00",
         "updated_at": "2026-03-21T00:01:00+00:00",
         "status": "done",
@@ -57,8 +83,9 @@ def test_session_model_represents_complete_conversation() -> None:
     assert dumped["user_id"] == "user_001"
     assert dumped["status"] == "done"
     assert dumped["metadata"]["source"] == "unit-test"
-    assert len(dumped["turns"]) == 2
-    assert dumped["turns"][0]["user_message"] == "hello"
+    assert len(dumped["entries"]) == 4
+    assert dumped["entries"]["entry_1"]["content"] == "hello"
+    assert dumped["entries"]["entry_3"]["nested_dialogues"]["dialogue_2"]["content"] == "step1-done"
 
 
 def test_session_model_accepts_legacy_id_field() -> None:
