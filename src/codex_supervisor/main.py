@@ -117,6 +117,27 @@ def _load_agents_prompt(path: Path | None) -> str | None:
     return text or None
 
 
+def _build_worker_proxy_env(config: dict[str, Any]) -> tuple[dict[str, str], bool]:
+    proxy_cfg = _cfg(config, "workers.proxy", {})
+    if not isinstance(proxy_cfg, dict):
+        return {}, False
+
+    clear_existing = bool(proxy_cfg.get("clear_existing", False))
+    pairs = {
+        "http_proxy": proxy_cfg.get("http"),
+        "https_proxy": proxy_cfg.get("https"),
+        "all_proxy": proxy_cfg.get("all"),
+        "no_proxy": proxy_cfg.get("no_proxy"),
+    }
+    out: dict[str, str] = {}
+    for key, value in pairs.items():
+        if isinstance(value, str) and value.strip():
+            normalized = value.strip()
+            out[key] = normalized
+            out[key.upper()] = normalized
+    return out, clear_existing
+
+
 def _resolve_manager_auth(config: dict[str, Any]) -> None:
     manager_cfg = config.get("manager", {})
     if not isinstance(manager_cfg, dict):
@@ -187,6 +208,7 @@ async def _run(args: argparse.Namespace) -> int:
         manager_prompt = _cfg(config, "manager.prompt", None)
     if manager_prompt is None:
         manager_prompt = file_prompt
+    worker_proxy_env, clear_worker_proxy_env = _build_worker_proxy_env(config)
 
     pool = CodexWorkerPool(
         workers=workers,
@@ -195,6 +217,8 @@ async def _run(args: argparse.Namespace) -> int:
         model=worker_model,
         full_auto=full_auto,
         skip_git_repo_check=skip_git_repo_check,
+        proxy_env=worker_proxy_env,
+        clear_proxy_env=clear_worker_proxy_env,
     )
     runtime = ManagerRuntime(
         pool=pool,

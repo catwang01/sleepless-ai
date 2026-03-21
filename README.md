@@ -47,7 +47,14 @@ JSON structure:
     "skip_git_repo_check": true,
     "full_auto": true,
     "warmup": false,
-    "warmup_prompt": "You are worker {worker_id} managed by a parent supervisor. Reply with exactly: READY-{worker_id}"
+    "warmup_prompt": "You are worker {worker_id} managed by a parent supervisor. Reply with exactly: READY-{worker_id}",
+    "proxy": {
+      "clear_existing": false,
+      "http": null,
+      "https": null,
+      "all": null,
+      "no_proxy": null
+    }
   },
   "manager": {
     "agents_file": "AGENTS.md",
@@ -75,6 +82,10 @@ Manager model routing:
 - `manager.model_strategy`: `round_robin` or `first`
 - If one model fails, supervisor automatically fails over to the next model.
 - `manager.api_style`: `responses` (default) or `chat_completions`
+
+Worker proxy:
+- `workers.proxy.clear_existing`: clear inherited proxy env vars before launching worker `codex exec`
+- `workers.proxy.http` / `https` / `all` / `no_proxy`: set per-worker proxy env vars
 
 Minimax / OpenAI-compatible setup:
 1. Put your key directly in config via `manager.api_key`, or use env mapping.

@@ -9,6 +9,13 @@
     full_auto: true,
     warmup: false,
     warmup_prompt: 'You are worker {worker_id} managed by a parent supervisor. Reply with exactly: READY-{worker_id}',
+    proxy: {
+      clear_existing: false,
+      http: null,
+      https: null,
+      all: null,
+      no_proxy: null,
+    },
   },
 
   // Manager LLM settings (OpenAI-compatible)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -36,6 +37,8 @@ class CodexWorker:
         model: Optional[str] = None,
         full_auto: bool = True,
         skip_git_repo_check: bool = True,
+        proxy_env: Optional[dict[str, str]] = None,
+        clear_proxy_env: bool = False,
     ) -> None:
         self.worker_id = worker_id
         self.repo_path = repo_path
@@ -43,6 +46,8 @@ class CodexWorker:
         self.model = model
         self.full_auto = full_auto
         self.skip_git_repo_check = skip_git_repo_check
+        self.proxy_env = proxy_env or {}
+        self.clear_proxy_env = clear_proxy_env
         self.session_id: Optional[str] = None
         self.spawned: bool = False
         self._lock = Lock()
@@ -67,6 +72,21 @@ class CodexWorker:
             self.spawned = True
 
             try:
+                env = os.environ.copy()
+                if self.clear_proxy_env:
+                    for k in (
+                        "http_proxy",
+                        "https_proxy",
+                        "all_proxy",
+                        "no_proxy",
+                        "HTTP_PROXY",
+                        "HTTPS_PROXY",
+                        "ALL_PROXY",
+                        "NO_PROXY",
+                    ):
+                        env.pop(k, None)
+                env.update(self.proxy_env)
+
                 proc = subprocess.run(
                     cmd,
                     cwd=self.repo_path,
@@ -74,6 +94,7 @@ class CodexWorker:
                     capture_output=True,
                     text=True,
                     timeout=timeout_seconds,
+                    env=env,
                 )
                 returncode = proc.returncode
                 stdout = proc.stdout
@@ -142,6 +163,8 @@ class CodexWorkerPool:
         model: Optional[str] = None,
         full_auto: bool = True,
         skip_git_repo_check: bool = True,
+        proxy_env: Optional[dict[str, str]] = None,
+        clear_proxy_env: bool = False,
     ) -> None:
         if workers <= 0:
             raise ValueError("workers must be > 0")
@@ -154,6 +177,8 @@ class CodexWorkerPool:
                 model=model,
                 full_auto=full_auto,
                 skip_git_repo_check=skip_git_repo_check,
+                proxy_env=proxy_env,
+                clear_proxy_env=clear_proxy_env,
             )
             for i in range(workers)
         ]
