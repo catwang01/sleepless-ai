@@ -976,7 +976,12 @@ def _build_run_parser(name: str, *, with_resume_option: bool) -> argparse.Argume
     parser.add_argument("--codex-bin", default=None, help="Codex binary.")
     parser.add_argument("--codex-model", default=None, help="Optional codex model.")
     parser.add_argument("--judge-model", default=None, help="Judge model.")
-    parser.add_argument("--max-rounds", type=int, default=8, help="Max loop rounds.")
+    parser.add_argument(
+        "--max-rounds",
+        type=int,
+        default=8,
+        help="Max Codex conversation rounds per run session (count resets when a session stops).",
+    )
     parser.add_argument("--codex-timeout-seconds", type=int, default=300, help="Per codex call timeout in seconds.")
     parser.add_argument("--base-url", default=None, help="Optional OpenAI-compatible base URL.")
     parser.add_argument("--api-key", default=None, help="Optional API key override.")

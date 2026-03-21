@@ -134,6 +134,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     final_status = "no_task"
     exit_code = 1
     worktree_session: dict[str, Any] | None = None
+    session_round_count = 0
     statusline_total_tokens = 0
     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
 
@@ -181,13 +182,18 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                 user_task=task,
                 goal=goal,
             )
+            session_round_count = 0
             final_status = "max_rounds_reached"
             exit_code = 1
             print(f"[Main Agent] task for codex:\n{current_task}")
 
             try:
-                for i in range(1, args.max_rounds + 1):
-                    print(f"\n[Round {i}] task: {current_task}")
+                while True:
+                    if session_round_count >= args.max_rounds:
+                        break
+                    session_round_count += 1
+                    round_number = session_round_count
+                    print(f"\n[Round {round_number}] task: {current_task}")
                     codex_result = deps.run_codex_exec(
                         task=current_task,
                         repo_path=repo_path,
@@ -212,14 +218,17 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
                     statusline_total_tokens += _extract_total_tokens(codex_result.get("token_usage"))
                     _refresh_statusline()
-                    print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
+                    print(f"[Round {round_number}] codex returncode: {codex_result['returncode']}")
                     if codex_result["final_message"]:
-                        print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
+                        print(f"[Round {round_number}] codex final:\n{codex_result['final_message']}")
                     elif codex_result["stderr"]:
-                        print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
+                        print(
+                            f"[Round {round_number}] codex stderr tail:\n"
+                            + "\n".join(codex_result["stderr"].splitlines()[-20:])
+                        )
                     activity_summary = codex_result.get("activity_summary") or deps.freeze_activity_summary(deps.new_activity_summary())
-                    print(f"[Round {i}] codex actions: {deps.format_activity_summary(activity_summary)}")
-                    print(f"[Round {i}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
+                    print(f"[Round {round_number}] codex actions: {deps.format_activity_summary(activity_summary)}")
+                    print(f"[Round {round_number}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
 
                     decision = deps.judge_next_step(
                         client=client,
@@ -228,10 +237,10 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         last_task=current_task,
                         codex_result=codex_result,
                     )
-                    print(f"[Round {i}] judge: {json.dumps(decision, ensure_ascii=False)}")
+                    print(f"[Round {round_number}] judge: {json.dumps(decision, ensure_ascii=False)}")
 
                     round_record = {
-                        "round": len(rounds) + 1,
+                        "round": round_number,
                         "task": current_task,
                         "codex_returncode": codex_result["returncode"],
                         "session_id": codex_result["session_id"],
@@ -290,10 +299,12 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             except KeyboardInterrupt:
                 deps.append_prompt_history("task", deps.task_cancelled_history_entry)
                 print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
+                session_round_count = 0
                 continue
 
             if final_status == "max_rounds_reached":
                 print("\nStop: reached max rounds.")
+            session_round_count = 0
 
             break
     finally:
