@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 DEFAULTS_DIR = Path(__file__).resolve().parents[1] / "default"
-DEFAULT_INIT_CONFIG_PATH = DEFAULTS_DIR / "config.json"
+DEFAULT_INIT_CONFIG_PATH = DEFAULTS_DIR / "config.template.json"
 DEFAULT_INIT_AGENTS_PATH = DEFAULTS_DIR / "AGENTS.md"
 
 

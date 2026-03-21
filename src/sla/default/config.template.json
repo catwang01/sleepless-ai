@@ -1,0 +1,16 @@
+{
+  "workers": {
+    "repo_path": ".",
+    "codex_bin": "codex",
+    "model": "gpt-5.4-mini",
+    "skip_git_repo_check": true,
+    "full_auto": true,
+    "use_git_worktree": true
+  },
+  "manager": {
+    "api_key": "<YOUR_API_KEY>",
+    "base_url": null,
+    "model": "gpt-5.4-mini",
+    "models": ["gpt-5.4-mini"]
+  }
+}
