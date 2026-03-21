@@ -435,6 +435,42 @@ def test_run_codex_exec_uses_resume_session_id(monkeypatch, tmp_path: Path) -> N
     assert seen_cmd[resume_idx + 2] == "continue task"
 
 
+def test_run_codex_exec_falls_back_to_resume_session_id_when_output_missing(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="false\n", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        del cwd, stdout, stderr, text, bufsize, env
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text="")
+
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
+
+    result = module.run_codex_exec(
+        task="continue task",
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        codex_model=None,
+        skip_git_repo_check=False,
+        full_auto=False,
+        proxy_env={},
+        clear_proxy_env=False,
+        use_git_worktree=False,
+        resume_session_id="sess_prev_001",
+    )
+
+    assert result["session_id"] == "sess_prev_001"
+    assert result["session_id_missing"] is False
+
+
 def test_run_codex_exec_returns_activity_summary(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
 

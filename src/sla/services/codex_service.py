@@ -43,6 +43,17 @@ class CodexService:
         return env
 
     @staticmethod
+    def _normalize_session_id(value: object, *, require_uuid: bool) -> Optional[str]:
+        if not isinstance(value, str):
+            return None
+        session_id = value.strip()
+        if not session_id:
+            return None
+        if require_uuid and not UUID_RE.fullmatch(session_id):
+            return None
+        return session_id
+
+    @staticmethod
     def build_exec_command(
         *,
         codex_bin: str,
@@ -60,8 +71,9 @@ class CodexService:
             cmd.append("--full-auto")
         if model:
             cmd += ["-m", model]
-        if resume_session_id:
-            cmd += ["resume", resume_session_id, prompt]
+        normalized_resume_session_id = CodexService._normalize_session_id(resume_session_id, require_uuid=False)
+        if normalized_resume_session_id:
+            cmd += ["resume", normalized_resume_session_id, prompt]
         else:
             cmd.append(prompt)
         return cmd
@@ -458,18 +470,14 @@ class CodexService:
                 payload = None
             if isinstance(payload, dict):
                 for key in ("session_id", "conversation_id", "thread_id", "id"):
-                    value = payload.get(key)
-                    if isinstance(value, str) and value.strip():
-                        if require_uuid and not UUID_RE.fullmatch(value):
-                            continue
-                        return value
+                    normalized = CodexService._normalize_session_id(payload.get(key), require_uuid=require_uuid)
+                    if normalized:
+                        return normalized
                 session = payload.get("session")
                 if isinstance(session, dict):
-                    sid = session.get("id")
-                    if isinstance(sid, str) and sid.strip():
-                        if require_uuid and not UUID_RE.fullmatch(sid):
-                            return None
-                        return sid
+                    normalized = CodexService._normalize_session_id(session.get("id"), require_uuid=require_uuid)
+                    if normalized:
+                        return normalized
 
         uuid_match = UUID_RE.search(line)
         if uuid_match:

@@ -80,6 +80,13 @@ def _resolve_latest_session_id(active_session_id: str | None, rounds: list[dict[
     return None
 
 
+def _normalize_session_id(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip()
+    return normalized or None
+
+
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
 
@@ -119,7 +126,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     goal = ""
     current_task = ""
     rounds: list[dict[str, Any]] = []
-    active_session_id = deps.resolve_resume_session_id(args.resume)
+    active_session_id = _normalize_session_id(deps.resolve_resume_session_id(args.resume))
 
     if args.resume and not active_session_id:
         print(
@@ -207,8 +214,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     )
                     if isinstance(codex_result.get("worktree_session"), dict):
                         worktree_session = codex_result["worktree_session"]
-                    if codex_result["session_id"]:
-                        active_session_id = codex_result["session_id"]
+                    round_session_id = _normalize_session_id(codex_result.get("session_id")) or active_session_id
+                    if round_session_id:
+                        active_session_id = round_session_id
                     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
                     statusline_total_tokens += _extract_total_tokens(codex_result.get("token_usage"))
                     _refresh_statusline()
@@ -234,8 +242,8 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         "round": len(rounds) + 1,
                         "task": current_task,
                         "codex_returncode": codex_result["returncode"],
-                        "session_id": codex_result["session_id"],
-                        "session_id_missing": codex_result["session_id_missing"],
+                        "session_id": round_session_id,
+                        "session_id_missing": round_session_id is None,
                         "codex_token_usage": codex_result.get("token_usage"),
                         "codex_activity_summary": activity_summary,
                         "codex_final_message": codex_result["final_message"],

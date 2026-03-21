@@ -246,15 +246,19 @@ def run_codex_exec(
     resume_session_id: str | None = None,
     worktree_session: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    normalized_resume_session_id = None
+    if isinstance(resume_session_id, str) and resume_session_id.strip():
+        normalized_resume_session_id = resume_session_id.strip()
+
     worktree_info = _resolve_active_worktree_session(worktree_session)
     run_repo_path = repo_path
     worktree_initialized = False
     if use_git_worktree and _is_git_repo(repo_path):
-        session_changed = _worktree_session_changed(worktree_info, resume_session_id=resume_session_id)
+        session_changed = _worktree_session_changed(worktree_info, resume_session_id=normalized_resume_session_id)
         if worktree_info is None or session_changed:
             worktree_info = _prepare_codex_worktree(repo_path)
-            if resume_session_id:
-                worktree_info["session_id"] = resume_session_id
+            if normalized_resume_session_id:
+                worktree_info["session_id"] = normalized_resume_session_id
             worktree_initialized = True
         run_repo_path = Path(worktree_info["path"])
 
@@ -268,7 +272,7 @@ def run_codex_exec(
         model=codex_model,
         full_auto=full_auto,
         skip_git_repo_check=skip_git_repo_check,
-        resume_session_id=resume_session_id,
+        resume_session_id=normalized_resume_session_id,
     )
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
     activity = _new_activity_summary()
@@ -304,7 +308,8 @@ def run_codex_exec(
             output_file.unlink(missing_ok=True)
 
     combined_output = "\n".join([stdout, stderr, final_message])
-    session_id = discover_session_id(combined_output)
+    discovered_session_id = discover_session_id(combined_output)
+    session_id = discovered_session_id or normalized_resume_session_id
     token_usage = discover_token_usage(combined_output)
 
     result = {
@@ -319,9 +324,8 @@ def run_codex_exec(
         "activity_summary": _freeze_activity_summary(activity),
     }
     if worktree_info is not None:
-        resolved_session_id = session_id or resume_session_id
-        if resolved_session_id:
-            worktree_info["session_id"] = resolved_session_id
+        if session_id:
+            worktree_info["session_id"] = session_id
         commit_result = _commit_codex_worktree_changes(
             worktree_path=Path(worktree_info["path"]),
             branch=worktree_info["branch"],
@@ -767,7 +771,7 @@ def resolve_resume_session_id(resume_value: str | None) -> str | None:
         resolved = read_latest_session_id_from_conversation_log(candidate)
         if resolved:
             return resolved
-        return value
+        return None
 
     return value
 
