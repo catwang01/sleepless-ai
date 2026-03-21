@@ -177,6 +177,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     assert dispatched_tasks == ["initial task", "retry task"]
     assert history_entries == [("task", module.TASK_CANCELLED_HISTORY_ENTRY)]
     assert saved_payload["status"] == "done"
+    assert saved_payload["rounds"][0]["round"] == 1
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11}
     assert saved_payload["session"] == {"id": "sess_123", "missing": False}
 
