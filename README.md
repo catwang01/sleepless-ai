@@ -23,16 +23,22 @@ pip install -e .
 
 ## Usage
 
+Initialize config (one-time):
+
+```bash
+sla init
+```
+
 Run with JSON / JSON5 config:
 
 ```bash
-sla --config config.example.json
+sla run --config config.example.json
 ```
 
 You can also use JSON5 (comments, trailing commas, single quotes):
 
 ```bash
-sla --config config.local.json5
+sla run --config config.local.json5
 ```
 
 Config structure:
@@ -59,12 +65,12 @@ Config structure:
 CLI overrides config when both are provided:
 
 ```bash
-sla --config config.example.json --codex-model gpt-5.4-mini --judge-model gpt-5.4-mini --max-rounds 10
+sla run --config config.example.json --codex-model gpt-5.4-mini --judge-model gpt-5.4-mini --max-rounds 10
 ```
 
 ## Notes
 
-- `sla` is the only supported CLI command entrypoint.
+- Primary commands are `sla init`, `sla run`, and `sla resume`.
 - If `repo_path` is a git repo and `workers.use_git_worktree=true`, each round runs in an isolated worktree and merges back.
 - By default, conversation logs are written into `.sla/sessions`.
 
@@ -83,17 +89,17 @@ npm run build
 Run loop and serve UI:
 
 ```bash
-sla --config config.json --serve-ui
+sla run --config config.json --serve-ui
 ```
 
 Resume a previous Codex conversation session:
 
 ```bash
 # resume from a known session id
-sla --config config.json --resume sess_abc123 --task "continue from last step"
+sla resume --config config.json sess_abc123 --task "continue from last step"
 
 # or resume from latest session_id in a saved conversation log
-sla --config config.json --resume .sla/sessions/2026-03-20-18-20-sess_abc123.json --task "continue from last step"
+sla resume --config config.json .sla/sessions/2026-03-20-18-20-sess_abc123.json --task "continue from last step"
 ```
 
 The script prints:

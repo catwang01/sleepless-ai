@@ -55,6 +55,96 @@ TOKEN_USAGE_ALIASES = {
 }
 _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
+DEFAULT_INIT_CONFIG = """{
+  "workers": {
+    "repo_path": ".",
+    "codex_bin": "codex",
+    "model": "gpt-5.4-mini",
+    "skip_git_repo_check": true,
+    "full_auto": true,
+    "use_git_worktree": true
+  },
+  "manager": {
+    "api_key": "<YOUR_API_KEY>",
+    "base_url": null,
+    "model": "gpt-5.4-mini",
+    "models": ["gpt-5.4-mini"]
+  }
+}
+"""
+
+
+def _new_activity_summary() -> dict[str, Any]:
+    return {
+        "read_files": set(),
+        "modified_files": set(),
+        "deleted_files": set(),
+        "searches": 0,
+        "commands": 0,
+    }
+
+
+def _extract_path_from_action_message(message: str) -> str | None:
+    if ":" not in message:
+        return None
+    payload = message.split(":", 1)[1].strip()
+    if not payload:
+        return None
+    path = payload.split(" (", 1)[0].strip()
+    return path or None
+
+
+def _record_activity(summary: dict[str, Any], message: str) -> None:
+    if message.startswith("读取文件:"):
+        path = _extract_path_from_action_message(message)
+        if path:
+            summary["read_files"].add(path)
+        return
+    if message.startswith("修改文件:"):
+        path = _extract_path_from_action_message(message)
+        if path:
+            summary["modified_files"].add(path)
+        return
+    if message.startswith("删除文件:"):
+        path = _extract_path_from_action_message(message)
+        if path:
+            summary["deleted_files"].add(path)
+        return
+    if message.startswith("搜索内容:") or message.startswith("搜索文件:"):
+        summary["searches"] += 1
+        return
+    if message.startswith("运行命令:"):
+        summary["commands"] += 1
+        return
+    if message.startswith("查看目录:"):
+        summary["commands"] += 1
+        return
+
+
+def _freeze_activity_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    read_files = sorted(summary["read_files"])
+    modified_files = sorted(summary["modified_files"])
+    deleted_files = sorted(summary["deleted_files"])
+    return {
+        "read_file_count": len(read_files),
+        "modified_file_count": len(modified_files),
+        "deleted_file_count": len(deleted_files),
+        "search_count": int(summary["searches"]),
+        "command_count": int(summary["commands"]),
+        "read_files": read_files,
+        "modified_files": modified_files,
+        "deleted_files": deleted_files,
+    }
+
+
+def _format_activity_summary(summary: dict[str, Any]) -> str:
+    return (
+        f"读文件 {summary['read_file_count']} 个, "
+        f"改文件 {summary['modified_file_count']} 个, "
+        f"删文件 {summary['deleted_file_count']} 个, "
+        f"搜索 {summary['search_count']} 次, "
+        f"命令 {summary['command_count']} 条"
+    )
 
 
 def prompt_task() -> str | None:
@@ -177,10 +267,12 @@ def run_codex_exec(
         resume_session_id=resume_session_id,
     )
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
+    activity = _new_activity_summary()
     def _emit_stdout(line: str) -> None:
         message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stdout")
         if not message:
             return
+        _record_activity(activity, message)
         sys.stdout.write(f"[codex] {message}\n")
         sys.stdout.flush()
 
@@ -188,6 +280,7 @@ def run_codex_exec(
         message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stderr")
         if not message:
             return
+        _record_activity(activity, message)
         sys.stderr.write(f"[codex] {message}\n")
         sys.stderr.flush()
 
@@ -219,6 +312,7 @@ def run_codex_exec(
         "session_id_missing": session_id is None,
         "token_usage": token_usage,
         "command": cmd,
+        "activity_summary": _freeze_activity_summary(activity),
     }
     if worktree_info is not None:
         finalize_result = _finalize_codex_worktree(
@@ -703,8 +797,8 @@ def _resolve_commit_message_model(manager_model: str | None, manager_models: lis
     return "gpt-5.4-mini"
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Minimal codex->judge->codex loop.")
+def _build_run_parser(name: str, *, with_resume_option: bool) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--config", default="config.json", help="JSON/JSON5 config path.")
     parser.add_argument("--task", default=None, help="Initial task. If omitted, read from stdin prompt.")
     parser.add_argument("--repo-path", default=None, help="Path where codex exec runs.")
@@ -720,11 +814,12 @@ def main() -> int:
         default=".sla/sessions",
         help="Path to persist conversation log for visualization. Supports {timestamp} and {session_id} placeholders.",
     )
-    parser.add_argument(
-        "--resume",
-        default=None,
-        help="Resume codex session from session id, or from the latest session_id in a conversation JSON log path.",
-    )
+    if with_resume_option:
+        parser.add_argument(
+            "--resume",
+            default=None,
+            help="Resume codex session from session id, or from the latest session_id in a conversation JSON log path.",
+        )
     parser.add_argument("--serve-ui", action="store_true", help="Serve a local UI to visualize the conversation log.")
     parser.add_argument("--ui-host", default="127.0.0.1", help="Host for UI server.")
     parser.add_argument("--ui-port", type=int, default=8765, help="Port for UI server.")
@@ -733,7 +828,56 @@ def main() -> int:
         default=None,
         help="Optional path to built React frontend dist directory (default: frontend/dist).",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Simple Codex loop CLI.")
+    subparsers = parser.add_subparsers(dest="command")
+
+    init_parser = subparsers.add_parser("init", help="Generate a starter config file.")
+    init_parser.add_argument("--output", default="config.json", help="Path to write config file.")
+    init_parser.add_argument("--force", action="store_true", help="Overwrite existing target file.")
+
+    run_parent = _build_run_parser("run", with_resume_option=True)
+    subparsers.add_parser("run", help="Run codex->judge loop.", parents=[run_parent])
+
+    resume_parent = _build_run_parser("resume", with_resume_option=False)
+    resume_parser = subparsers.add_parser(
+        "resume",
+        help="Resume loop from session id or conversation log path.",
+        parents=[resume_parent],
+    )
+    resume_parser.add_argument(
+        "resume_target",
+        help="Session id, or path to a conversation JSON log that includes rounds[].session_id.",
+    )
+    return parser
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = _build_parser()
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    known = {"init", "run", "resume", "-h", "--help"}
+    if raw_args and raw_args[0] not in known:
+        raw_args = ["run", *raw_args]
+    if not raw_args:
+        raw_args = ["run"]
+    return parser.parse_args(raw_args)
+
+
+def _run_init(args: argparse.Namespace) -> int:
+    output_path = Path(args.output).expanduser()
+    if output_path.exists() and not args.force:
+        print(f"Config already exists: {output_path}. Use --force to overwrite.")
+        return 2
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(DEFAULT_INIT_CONFIG, encoding="utf-8")
+    print(f"Created config: {output_path}")
+    return 0
+
+
+def _run_loop(args: argparse.Namespace) -> int:
     config = load_supervisor_config(Path(args.config) if args.config else None)
 
     repo_path = Path(args.repo_path or config.workers.repo_path).resolve()
@@ -825,6 +969,8 @@ def main() -> int:
                     print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
                 elif codex_result["stderr"]:
                     print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
+                activity_summary = codex_result.get("activity_summary") or _freeze_activity_summary(_new_activity_summary())
+                print(f"[Round {i}] codex actions: {_format_activity_summary(activity_summary)}")
                 print(f"[Round {i}] codex tokens: {format_token_usage(codex_result.get('token_usage'))}")
 
                 decision = judge_next_step(
@@ -843,6 +989,7 @@ def main() -> int:
                     "session_id": codex_result["session_id"],
                     "session_id_missing": codex_result["session_id_missing"],
                     "codex_token_usage": codex_result.get("token_usage"),
+                    "codex_activity_summary": activity_summary,
                     "codex_final_message": codex_result["final_message"],
                     "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
                     "judge_decision": decision,
@@ -900,6 +1047,15 @@ def main() -> int:
         )
 
     return exit_code
+
+
+def main() -> int:
+    args = _parse_args()
+    if args.command == "init":
+        return _run_init(args)
+    if args.command == "resume":
+        args.resume = args.resume_target
+    return _run_loop(args)
 
 
 def sla() -> int:

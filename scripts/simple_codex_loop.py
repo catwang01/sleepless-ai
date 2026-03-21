@@ -55,6 +55,23 @@ TOKEN_USAGE_ALIASES = {
 }
 _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
+DEFAULT_INIT_CONFIG = """{
+  "workers": {
+    "repo_path": ".",
+    "codex_bin": "codex",
+    "model": "gpt-5.4-mini",
+    "skip_git_repo_check": true,
+    "full_auto": true,
+    "use_git_worktree": true
+  },
+  "manager": {
+    "api_key": "<YOUR_API_KEY>",
+    "base_url": null,
+    "model": "gpt-5.4-mini",
+    "models": ["gpt-5.4-mini"]
+  }
+}
+"""
 
 
 def _new_activity_summary() -> dict[str, Any]:
@@ -780,8 +797,8 @@ def _resolve_commit_message_model(manager_model: str | None, manager_models: lis
     return "gpt-5.4-mini"
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Minimal codex->judge->codex loop.")
+def _build_run_parser(name: str, *, with_resume_option: bool) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--config", default="config.json", help="JSON/JSON5 config path.")
     parser.add_argument("--task", default=None, help="Initial task. If omitted, read from stdin prompt.")
     parser.add_argument("--repo-path", default=None, help="Path where codex exec runs.")
@@ -797,11 +814,12 @@ def main() -> int:
         default=".sla/sessions",
         help="Path to persist conversation log for visualization. Supports {timestamp} and {session_id} placeholders.",
     )
-    parser.add_argument(
-        "--resume",
-        default=None,
-        help="Resume codex session from session id, or from the latest session_id in a conversation JSON log path.",
-    )
+    if with_resume_option:
+        parser.add_argument(
+            "--resume",
+            default=None,
+            help="Resume codex session from session id, or from the latest session_id in a conversation JSON log path.",
+        )
     parser.add_argument("--serve-ui", action="store_true", help="Serve a local UI to visualize the conversation log.")
     parser.add_argument("--ui-host", default="127.0.0.1", help="Host for UI server.")
     parser.add_argument("--ui-port", type=int, default=8765, help="Port for UI server.")
@@ -810,7 +828,56 @@ def main() -> int:
         default=None,
         help="Optional path to built React frontend dist directory (default: frontend/dist).",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Simple Codex loop CLI.")
+    subparsers = parser.add_subparsers(dest="command")
+
+    init_parser = subparsers.add_parser("init", help="Generate a starter config file.")
+    init_parser.add_argument("--output", default="config.json", help="Path to write config file.")
+    init_parser.add_argument("--force", action="store_true", help="Overwrite existing target file.")
+
+    run_parent = _build_run_parser("run", with_resume_option=True)
+    subparsers.add_parser("run", help="Run codex->judge loop.", parents=[run_parent])
+
+    resume_parent = _build_run_parser("resume", with_resume_option=False)
+    resume_parser = subparsers.add_parser(
+        "resume",
+        help="Resume loop from session id or conversation log path.",
+        parents=[resume_parent],
+    )
+    resume_parser.add_argument(
+        "resume_target",
+        help="Session id, or path to a conversation JSON log that includes rounds[].session_id.",
+    )
+    return parser
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = _build_parser()
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    known = {"init", "run", "resume", "-h", "--help"}
+    if raw_args and raw_args[0] not in known:
+        raw_args = ["run", *raw_args]
+    if not raw_args:
+        raw_args = ["run"]
+    return parser.parse_args(raw_args)
+
+
+def _run_init(args: argparse.Namespace) -> int:
+    output_path = Path(args.output).expanduser()
+    if output_path.exists() and not args.force:
+        print(f"Config already exists: {output_path}. Use --force to overwrite.")
+        return 2
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(DEFAULT_INIT_CONFIG, encoding="utf-8")
+    print(f"Created config: {output_path}")
+    return 0
+
+
+def _run_loop(args: argparse.Namespace) -> int:
     config = load_supervisor_config(Path(args.config) if args.config else None)
 
     repo_path = Path(args.repo_path or config.workers.repo_path).resolve()
@@ -980,6 +1047,15 @@ def main() -> int:
         )
 
     return exit_code
+
+
+def main() -> int:
+    args = _parse_args()
+    if args.command == "init":
+        return _run_init(args)
+    if args.command == "resume":
+        args.resume = args.resume_target
+    return _run_loop(args)
 
 
 def sla() -> int:

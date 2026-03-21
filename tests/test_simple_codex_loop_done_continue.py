@@ -80,7 +80,7 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
 
-    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "--config", "dummy", "--max-rounds", "4"])
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "4"])
 
     exit_code = module.main()
 
@@ -146,7 +146,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
 
-    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "--config", "dummy", "--max-rounds", "2"])
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
 
     exit_code = module.main()
 
@@ -207,7 +207,7 @@ def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Pat
     monkeypatch.setattr(
         sys,
         "argv",
-        ["simple_codex_loop.py", "--config", "dummy", "--max-rounds", "2", "--resume", "sess_seed_001"],
+        ["simple_codex_loop.py", "resume", "--config", "dummy", "--max-rounds", "2", "sess_seed_001"],
     )
 
     exit_code = module.main()
