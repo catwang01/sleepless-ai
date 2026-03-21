@@ -575,7 +575,7 @@ def build_round_messages(task: str, codex_result: dict[str, Any], decision: dict
     codex_content = codex_result.get("final_message") or "\n".join(str(codex_result.get("stderr", "")).splitlines()[-20:])
     return [
         {"role": "user", "content": task},
-        {"role": "agent", "content": codex_content or "[empty]"},
+        {"role": "subagent", "content": codex_content or "[empty]"},
         {"role": "main agent", "content": json.dumps(decision, ensure_ascii=False)},
     ]
 
