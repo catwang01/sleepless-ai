@@ -38,6 +38,15 @@ body {
 .top h1 {
   margin: 0 0 8px;
   font-size: 24px;
+  line-height: 1.2;
+}
+
+.top-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
 }
 
 .top p {
@@ -79,6 +88,7 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .loop-indicator {
@@ -119,6 +129,7 @@ body {
   padding: 16px;
   margin-bottom: 14px;
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.03);
+  overflow: hidden;
 }
 
 .row {
@@ -143,12 +154,18 @@ pre {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
   background: #faf6ef;
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px;
   font-size: 13px;
   line-height: 1.4;
+  max-width: 100%;
+}
+
+.message-block + .message-block {
+  margin-top: 10px;
 }
 
 details summary {
@@ -181,8 +198,17 @@ footer {
 }
 
 @media (max-width: 840px) {
+  .top {
+    padding: 16px;
+  }
+
   .meta-grid {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .container {
+    margin: 16px auto;
+    padding: 0 14px 22px;
   }
 }
 
@@ -201,7 +227,7 @@ footer {
 
   .toolbar {
     justify-content: space-between;
-    flex-wrap: wrap;
+    align-items: stretch;
   }
 
   .toggle-loop {
@@ -216,5 +242,29 @@ footer {
 
   .card {
     padding: 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .top h1 {
+    font-size: 18px;
+  }
+
+  .meta-grid p {
+    padding: 7px 9px;
+  }
+
+  .loop-indicator {
+    width: 100%;
+    font-size: 13px;
+  }
+
+  h2 {
+    font-size: 16px;
+  }
+
+  pre {
+    padding: 8px;
+    font-size: 12px;
   }
 }
