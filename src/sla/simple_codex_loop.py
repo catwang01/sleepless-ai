@@ -892,18 +892,23 @@ def _build_parser() -> argparse.ArgumentParser:
         "resume_target",
         help="Session id, or path to a conversation JSON log that includes rounds[].session_id.",
     )
+    subparsers.add_parser("help", help="Show CLI help information.")
     return parser
+
+
+def _parse_args_with_parser(parser: argparse.ArgumentParser, argv: list[str] | None = None) -> argparse.Namespace:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    known = {"init", "run", "resume", "help", "-h", "--help"}
+    if raw_args and raw_args[0] not in known:
+        raw_args = ["run", *raw_args]
+    if not raw_args:
+        raw_args = ["help"]
+    return parser.parse_args(raw_args)
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = _build_parser()
-    raw_args = list(sys.argv[1:] if argv is None else argv)
-    known = {"init", "run", "resume", "-h", "--help"}
-    if raw_args and raw_args[0] not in known:
-        raw_args = ["run", *raw_args]
-    if not raw_args:
-        raw_args = ["run"]
-    return parser.parse_args(raw_args)
+    return _parse_args_with_parser(parser, argv)
 
 
 def _run_init(args: argparse.Namespace) -> int:
@@ -940,7 +945,11 @@ def _run_loop(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    args = _parse_args()
+    parser = _build_parser()
+    args = _parse_args_with_parser(parser)
+    if args.command == "help":
+        parser.print_help()
+        return 0
     if args.command == "init":
         return _run_init(args)
     if args.command == "resume":

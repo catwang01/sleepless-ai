@@ -21,7 +21,7 @@ def test_python_module_codex_entrypoint_help() -> None:
     )
 
     assert result.returncode == 0
-    assert "{init,run,resume}" in result.stdout
+    assert "{init,run,resume,help}" in result.stdout
 
 
 def test_repo_codex_script_entrypoint_help() -> None:
@@ -39,4 +39,4 @@ def test_repo_codex_script_entrypoint_help() -> None:
     )
 
     assert result.returncode == 0
-    assert "{init,run,resume}" in result.stdout
+    assert "{init,run,resume,help}" in result.stdout
