@@ -111,6 +111,8 @@ function App() {
   const createdAt = presentation?.created_at ?? data?.created_at;
   const goal = presentation?.goal ?? data?.goal ?? '-';
   const statusText = error ? error : presentation?.status ?? data?.status ?? '-';
+  const codexSessionId = presentation?.codex_session_id ?? data?.codex_session_id ?? data?.session?.id ?? '-';
+  const slaSessionId = presentation?.sla_session_id ?? data?.sla_session_id ?? '-';
 
   return (
     <div className="min-h-dvh bg-shell-bg text-slate-900">
@@ -119,7 +121,7 @@ function App() {
           <div className="flex items-start justify-between gap-3">
             <h1 className="text-xl font-semibold sm:text-2xl">Codex Loop Conversation Viewer</h1>
           </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <div className="mt-3 grid gap-2 sm:grid-cols-5">
             <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
               <span className="block text-xs uppercase tracking-wide text-slate-500">Repo</span>
               {repoPath}
@@ -131,6 +133,14 @@ function App() {
             <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
               <span className="block text-xs uppercase tracking-wide text-slate-500">Status</span>
               {statusText}
+            </p>
+            <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
+              <span className="block text-xs uppercase tracking-wide text-slate-500">Codex Session</span>
+              <span className="break-all font-mono text-xs">{codexSessionId || '-'}</span>
+            </p>
+            <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
+              <span className="block text-xs uppercase tracking-wide text-slate-500">SLA Session</span>
+              <span className="break-all font-mono text-xs">{slaSessionId || '-'}</span>
             </p>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">

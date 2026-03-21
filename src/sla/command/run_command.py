@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from openai import OpenAI
 from pydantic import BaseModel, ConfigDict
@@ -64,8 +65,18 @@ def _resolve_statusline_worktree_name(repo_path: Path, worktree_session: dict[st
     return repo_path.name
 
 
-def _render_statusline(worktree_name: str, total_tokens: int) -> str:
-    return f"[worktree: {worktree_name}] [tokens: {max(0, total_tokens)}]"
+def _render_statusline(
+    worktree_name: str,
+    total_tokens: int,
+    codex_session_id: str | None,
+    sla_session_id: str | None,
+) -> str:
+    codex_sid = codex_session_id or "-"
+    sla_sid = sla_session_id or "-"
+    return (
+        f"[worktree: {worktree_name}] [tokens: {max(0, total_tokens)}] "
+        f"[codex_sid: {codex_sid}] [sla_sid: {sla_sid}]"
+    )
 
 
 def _resolve_latest_session_id(active_session_id: str | None, rounds: list[dict[str, Any]]) -> str | None:
@@ -141,12 +152,20 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     final_status = "no_task"
     exit_code = 1
     worktree_session: dict[str, Any] | None = None
+    sla_session_id = str(uuid4())
     session_round_count = 0
     statusline_total_tokens = 0
     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
 
     def _refresh_statusline() -> None:
-        deps.set_prompt_statusline(_render_statusline(statusline_worktree_name, statusline_total_tokens))
+        deps.set_prompt_statusline(
+            _render_statusline(
+                statusline_worktree_name,
+                statusline_total_tokens,
+                active_session_id,
+                sla_session_id,
+            )
+        )
 
     def _merge_if_requested(trigger: str) -> None:
         nonlocal worktree_session
@@ -166,7 +185,14 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             return
         print(f"[Worktree] merge failed by {trigger}: {json.dumps(merge_result, ensure_ascii=False)}")
 
-    deps.set_prompt_statusline(_render_statusline(statusline_worktree_name, statusline_total_tokens))
+    deps.set_prompt_statusline(
+        _render_statusline(
+            statusline_worktree_name,
+            statusline_total_tokens,
+            active_session_id,
+            sla_session_id,
+        )
+    )
     try:
         while True:
             task = next_task_seed if next_task_seed is not None else deps.prompt_task()
@@ -320,17 +346,19 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
 
     created_at = datetime.now(timezone.utc).isoformat()
     token_usage_total = deps.summarize_token_usage(rounds)
+    latest_session_id = _resolve_latest_session_id(active_session_id, rounds)
     presentation_view = deps.build_conversation_view(
         created_at=created_at,
         repo_path=str(repo_path),
         goal=goal,
         status=final_status,
+        codex_session_id=latest_session_id,
+        sla_session_id=sla_session_id,
         max_rounds=args.max_rounds,
         codex_token_usage_total=token_usage_total,
         rounds=rounds,
     )
 
-    latest_session_id = _resolve_latest_session_id(active_session_id, rounds)
     session_payload = Session(id=latest_session_id, missing=latest_session_id is None)
     session_payload_json = session_payload.model_dump(mode="json", exclude_none=True)
     session_payload_python = session_payload.model_dump(mode="python", exclude_none=True)
@@ -339,6 +367,8 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         "repo_path": str(repo_path),
         "goal": goal,
         "status": final_status,
+        "codex_session_id": latest_session_id,
+        "sla_session_id": sla_session_id,
         "max_rounds": args.max_rounds,
         "session": session_payload_json,
         "codex_token_usage_total": token_usage_total,

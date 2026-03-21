@@ -114,6 +114,11 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert saved_payload["rounds"][1]["session_id"] == "sess_123"
     assert first_round["codex_token_usage"] == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
+    assert saved_payload["codex_session_id"] == "sess_123"
+    assert isinstance(saved_payload["sla_session_id"], str)
+    assert saved_payload["sla_session_id"]
+    assert saved_payload["presentation"]["codex_session_id"] == "sess_123"
+    assert saved_payload["presentation"]["sla_session_id"] == saved_payload["sla_session_id"]
     assert saved_payload["session"] == {"id": "sess_123", "missing": False}
 
 

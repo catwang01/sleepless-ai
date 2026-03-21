@@ -29,6 +29,8 @@ class ConversationView(BaseModel):
     repo_path: str
     goal: str
     status: str
+    codex_session_id: str | None = None
+    sla_session_id: str | None = None
     max_rounds: int
     codex_token_usage_total: dict[str, int]
     rounds: list[RoundView]
@@ -74,6 +76,8 @@ def build_conversation_view(
     repo_path: str,
     goal: str,
     status: str,
+    codex_session_id: str | None = None,
+    sla_session_id: str | None = None,
     max_rounds: int,
     codex_token_usage_total: dict[str, int],
     rounds: list[dict[str, Any]],
@@ -96,6 +100,8 @@ def build_conversation_view(
         repo_path=repo_path,
         goal=goal,
         status=status,
+        codex_session_id=codex_session_id,
+        sla_session_id=sla_session_id,
         max_rounds=max_rounds,
         codex_token_usage_total=codex_token_usage_total,
         rounds=round_views,
@@ -117,6 +123,10 @@ class TuiConversationRenderer:
         lines.append(f"Goal: {data.goal}")
         lines.append(f"Repo: {data.repo_path}")
         lines.append(f"Status: {data.status}")
+        if data.codex_session_id:
+            lines.append(f"Codex Session: {data.codex_session_id}")
+        if data.sla_session_id:
+            lines.append(f"SLA Session: {data.sla_session_id}")
         lines.append(f"Created: {data.created_at}")
         lines.append(f"Total rounds: {len(data.rounds)}")
         lines.append("")
