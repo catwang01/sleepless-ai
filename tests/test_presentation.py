@@ -57,6 +57,8 @@ def test_web_and_tui_renderers_share_same_view() -> None:
         repo_path="/tmp/repo",
         goal="ship feature",
         status="done",
+        codex_session_id="sess_codex_001",
+        sla_session_id="sla_001",
         max_rounds=3,
         codex_token_usage_total={},
         rounds=[{"round": 1, "codex_returncode": 0, "messages": [{"role": "user", "content": "task"}]}],
@@ -66,6 +68,10 @@ def test_web_and_tui_renderers_share_same_view() -> None:
     tui_text = TuiConversationRenderer().render(view)
 
     assert web_payload["goal"] == "ship feature"
+    assert web_payload["codex_session_id"] == "sess_codex_001"
+    assert web_payload["sla_session_id"] == "sla_001"
     assert web_payload["rounds"][0]["messages"][0]["content"] == "task"
     assert "Goal: ship feature" in tui_text
+    assert "Codex Session: sess_codex_001" in tui_text
+    assert "SLA Session: sla_001" in tui_text
     assert "[Round 1] codex rc=0" in tui_text

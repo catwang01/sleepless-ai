@@ -894,12 +894,26 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
                         print("Failed to load conversation log.")
                         continue
                     presentation_data = payload.get("presentation")
+                    session_payload = payload.get("session") if isinstance(payload.get("session"), dict) else {}
                     if isinstance(presentation_data, dict):
                         view = build_conversation_view(
                             created_at=str(presentation_data.get("created_at") or payload.get("created_at") or ""),
                             repo_path=str(presentation_data.get("repo_path") or payload.get("repo_path") or ""),
                             goal=str(presentation_data.get("goal") or payload.get("goal") or ""),
                             status=str(presentation_data.get("status") or payload.get("status") or ""),
+                            codex_session_id=str(
+                                presentation_data.get("codex_session_id")
+                                or payload.get("codex_session_id")
+                                or session_payload.get("id")
+                                or ""
+                            )
+                            or None,
+                            sla_session_id=str(
+                                presentation_data.get("sla_session_id")
+                                or payload.get("sla_session_id")
+                                or ""
+                            )
+                            or None,
                             max_rounds=int(presentation_data.get("max_rounds") or payload.get("max_rounds") or 0),
                             codex_token_usage_total=payload.get("codex_token_usage_total") or {},
                             rounds=payload.get("rounds") or [],
@@ -910,6 +924,8 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
                             repo_path=str(payload.get("repo_path") or ""),
                             goal=str(payload.get("goal") or ""),
                             status=str(payload.get("status") or ""),
+                            codex_session_id=str(payload.get("codex_session_id") or session_payload.get("id") or "") or None,
+                            sla_session_id=str(payload.get("sla_session_id") or "") or None,
                             max_rounds=int(payload.get("max_rounds") or 0),
                             codex_token_usage_total=payload.get("codex_token_usage_total") or {},
                             rounds=payload.get("rounds") or [],
