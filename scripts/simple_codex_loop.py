@@ -773,9 +773,9 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
         try:
             while True:
                 raw = prompt_input("viewer> ", profile="viewer").strip().lower()
-                if raw in {"q", "quit", "exit", "/exit"}:
+                if raw in {"q", "quit", "exit"}:
                     break
-                if raw in {"", "help", "/help"}:
+                if raw in {"", "help"}:
                     print("Viewer commands: q, quit, exit")
                     continue
                 print("Unknown command. Use q to stop viewer.")
@@ -799,7 +799,7 @@ def prompt_next_task_after_done() -> str | None:
         if not user_input:
             print("Empty task. Enter a new task, or type 'exit' to stop.")
             continue
-        if user_input.lower() in {"exit", "quit", "/exit"}:
+        if user_input.lower() in {"exit", "quit"}:
             return None
         return user_input
 

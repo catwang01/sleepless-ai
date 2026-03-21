@@ -8,7 +8,7 @@ from codex_supervisor import main as main_module
 
 
 def test_read_user_prompt_add_appends_last_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main_module, "prompt_input", lambda _prompt, profile="default": "/add continue with tests")
+    monkeypatch.setattr(main_module, "prompt_input", lambda _prompt, profile="default": "add continue with tests")
 
     action, payload = main_module._read_user_prompt(last_prompt="Investigate failure")
 
@@ -36,7 +36,7 @@ def test_read_user_prompt_supports_backslash_continuation(monkeypatch: pytest.Mo
 
 
 def test_read_user_prompt_backslash_continuation_can_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
-    entries = iter(["draft line\\", "/cancel", "/exit"])
+    entries = iter(["draft line\\", "cancel", "exit"])
     monkeypatch.setattr(main_module, "prompt_input", lambda _prompt, profile="default": next(entries))
 
     action, payload = main_module._read_user_prompt(last_prompt=None)
@@ -61,7 +61,7 @@ async def test_run_manager_turn_interruptible_supports_q(monkeypatch: pytest.Mon
         return "should_not_finish"
 
     monkeypatch.setattr(main_module, "run_manager_turn", fake_run_manager_turn)
-    monkeypatch.setattr(main_module, "prompt_input", lambda _prompt, profile="default": "/q")
+    monkeypatch.setattr(main_module, "prompt_input", lambda _prompt, profile="default": "q")
 
     interrupted, response = await main_module._run_manager_turn_interruptible(runtime=object(), user_input="task")
 

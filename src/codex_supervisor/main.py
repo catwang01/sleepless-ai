@@ -190,7 +190,7 @@ def _read_multiline_prompt(seed: str | None = None) -> Optional[str]:
 
 def _read_continuation_prompt(first_line: str) -> Optional[str]:
     print("Continuation mode. End lines with '\\' to keep adding; finish with a line without '\\'.")
-    print("Command: /cancel")
+    print("Command: cancel")
     lines = [first_line[:-1]]
     while True:
         try:
@@ -202,7 +202,7 @@ def _read_continuation_prompt(first_line: str) -> Optional[str]:
             print("\nCancelled continuation input.")
             return None
 
-        if line.strip() == "/cancel":
+        if line.strip().lower() == "cancel":
             return None
         if line.endswith("\\"):
             lines.append(line[:-1])
@@ -220,53 +220,53 @@ def _read_user_prompt(last_prompt: str | None) -> tuple[str, Optional[str]]:
             print()
             return "exit", None
         except KeyboardInterrupt:
-            print("\nUse /exit to quit. Current input cancelled.")
+            print("\nUse exit to quit. Current input cancelled.")
             continue
 
         user_input = raw.strip()
         if not user_input:
             continue
 
-        if user_input.lower() in {"exit", "quit", "/exit"}:
+        if user_input.lower() in {"exit", "quit"}:
             return "exit", None
-        if user_input in {"/help", "help"}:
+        if user_input == "help":
             print("Commands:")
-            print("  /help       Show help")
-            print("  /exit       Quit")
-            print("  /retry      Resend previous prompt")
-            print("  /add TEXT   Append TEXT to previous prompt and submit")
-            print("  /multiline  Enter multiline prompt editor")
+            print("  help        Show help")
+            print("  exit        Quit")
+            print("  retry       Resend previous prompt")
+            print("  add TEXT    Append TEXT to previous prompt and submit")
+            print("  multiline   Enter multiline prompt editor")
             print("  TEXT\\       Continue prompt on next lines (end with a non-\\ line)")
-            print("  /edit       Open local editor (vim/nano/vi) to edit prompt")
+            print("  edit        Open local editor (vim/nano/vi) to edit prompt")
             continue
-        if user_input == "/retry":
+        if user_input == "retry":
             if not last_prompt:
                 print("No previous prompt to retry.")
                 continue
             return "submit", last_prompt
-        if user_input == "/multiline":
+        if user_input == "multiline":
             edited = _read_multiline_prompt(seed=last_prompt)
             if edited:
                 return "submit", edited
             continue
-        if user_input == "/edit":
+        if user_input == "edit":
             edited = _open_editor(last_prompt or "")
             if edited:
                 return "submit", edited
             print("No prompt submitted from editor.")
             continue
         lowered = user_input.lower()
-        if lowered.startswith("/add ") or lowered.startswith("add "):
+        if lowered.startswith("add "):
             parts = user_input.split(maxsplit=1)
             addition = parts[1].strip() if len(parts) > 1 else ""
             if not addition:
-                print("Usage: /add TEXT")
+                print("Usage: add TEXT")
                 continue
             if last_prompt:
                 return "submit", f"{last_prompt}\n{addition}"
             return "submit", addition
-        if lowered in {"/add", "add"}:
-            print("Usage: /add TEXT")
+        if lowered == "add":
+            print("Usage: add TEXT")
             continue
 
         if user_input.endswith("\\"):
@@ -294,18 +294,18 @@ async def _run_manager_turn_interruptible(runtime: ManagerRuntime, user_input: s
             try:
                 raw = input_task.result()
             except EOFError:
-                raw = "/wait"
+                raw = "wait"
             cmd = raw.strip().lower()
-            if cmd in {"/stop", "stop", "/cancel", "cancel", "/q", "q", "quit"}:
+            if cmd in {"stop", "cancel", "q", "quit"}:
                 task.cancel()
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
                 return True, None
-            if cmd in {"", "/wait", "wait"}:
+            if cmd in {"", "wait"}:
                 continue
-            print("Turn still running. Use /wait to continue waiting or /stop (/q) to interrupt.")
+            print("Turn still running. Use wait to continue waiting or stop (q) to interrupt.")
     except KeyboardInterrupt:
         task.cancel()
         try:
@@ -407,7 +407,7 @@ async def _run(args: argparse.Namespace) -> int:
         _print_message_block("main agent", response)
         return 0
 
-    print("Interactive manager mode. Type '/help' for commands.")
+    print("Interactive manager mode. Type 'help' for commands.")
     last_prompt: str | None = None
     while True:
         action, user_input = _read_user_prompt(last_prompt=last_prompt)
@@ -417,7 +417,7 @@ async def _run(args: argparse.Namespace) -> int:
             continue
 
         _print_message_block("user", user_input)
-        print("Running manager turn. Type /stop or /q to interrupt, /wait to keep waiting.")
+        print("Running manager turn. Type stop or q to interrupt, wait to keep waiting.")
         was_interrupted, turn_response = await _run_manager_turn_interruptible(runtime, user_input)
         if was_interrupted:
             print("Interrupted current manager turn. Back to prompt.")
