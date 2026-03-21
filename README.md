@@ -29,10 +29,12 @@ Initialize config (one-time):
 sla init
 ```
 
+This creates `.sla/config.json` and `.sla/AGENTS.md` by default.
+
 Run with JSON / JSON5 config:
 
 ```bash
-sla run --config config.example.json
+sla run --config .sla/config.json
 ```
 
 You can also use JSON5 (comments, trailing commas, single quotes):
@@ -65,7 +67,7 @@ Config structure:
 CLI overrides config when both are provided:
 
 ```bash
-sla run --config config.example.json --codex-model gpt-5.4-mini --judge-model gpt-5.4-mini --max-rounds 10
+sla run --config .sla/config.json --codex-model gpt-5.4-mini --judge-model gpt-5.4-mini --max-rounds 10
 ```
 
 ## Notes
@@ -89,17 +91,17 @@ npm run build
 Run loop and serve UI:
 
 ```bash
-sla run --config config.json --serve-ui
+sla run --config .sla/config.json --serve-ui
 ```
 
 Resume a previous Codex conversation session:
 
 ```bash
 # resume from a known session id
-sla resume --config config.json sess_abc123 --task "continue from last step"
+sla resume --config .sla/config.json sess_abc123 --task "continue from last step"
 
 # or resume from latest session_id in a saved conversation log
-sla resume --config config.json .sla/sessions/2026-03-20-18-20-sess_abc123.json --task "continue from last step"
+sla resume --config .sla/config.json .sla/sessions/2026-03-20-18-20-sess_abc123.json --task "continue from last step"
 ```
 
 The script prints:

@@ -171,7 +171,19 @@ def test_parse_args_defaults_legacy_options_to_run_subcommand() -> None:
 def test_main_init_creates_config_file(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     output_path = tmp_path / "config.local.json"
-    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "init", "--output", str(output_path)])
+    agents_output_path = tmp_path / "AGENTS.local.md"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "simple_codex_loop.py",
+            "init",
+            "--output",
+            str(output_path),
+            "--agents-output",
+            str(agents_output_path),
+        ],
+    )
 
     exit_code = module.main()
 
@@ -179,3 +191,14 @@ def test_main_init_creates_config_file(monkeypatch, tmp_path: Path) -> None:
     content = output_path.read_text(encoding="utf-8")
     assert '"workers"' in content
     assert '"manager"' in content
+    agents_content = agents_output_path.read_text(encoding="utf-8")
+    assert "manager agent for a Codex worker pool" in agents_content
+
+
+def test_parse_args_defaults_config_to_dot_sla_path() -> None:
+    module = _load_module()
+
+    args = module._parse_args(["run"])
+
+    assert args.command == "run"
+    assert args.config == ".sla/config.json"
