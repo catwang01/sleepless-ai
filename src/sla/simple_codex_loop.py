@@ -37,13 +37,15 @@ Return JSON only:
   "done": boolean,
   "next_task": string,
   "reason": string,
-  "allow_merge": boolean
+  "allow_merge": boolean,
+  "user_prompt": string
 }
 
 Rules:
 - done=true only when the goal is achieved with no meaningful next action.
 - if done=false, next_task must be concrete and actionable.
 - allow_merge=true only when it is safe and desired to merge worktree changes now.
+- user_prompt is a concise natural-language message intended to be shown to the end user.
 - do not include markdown.
 """
 MAIN_AGENT_SYSTEM_PROMPT = """You are the main planning agent for a coding worker.
@@ -779,6 +781,7 @@ def judge_next_step(
             "next_task": "Continue from previous result, fix any blocking errors, and report concrete progress.",
             "reason": f"judge_request_failed: {exc}",
             "allow_merge": False,
+            "user_prompt": "Judge request failed. Continue with concrete progress and report blockers.",
         }
 
     data: dict[str, Any]
@@ -804,6 +807,11 @@ def judge_next_step(
         data["reason"] = "judge_returned_non_json_or_empty"
     if not isinstance(data.get("allow_merge"), bool):
         data["allow_merge"] = False
+    if not isinstance(data.get("user_prompt"), str) or not data["user_prompt"].strip():
+        if data["done"]:
+            data["user_prompt"] = "Task appears complete with no further meaningful action."
+        else:
+            data["user_prompt"] = f"Continue with next step: {data['next_task']}"
     return data
 
 
@@ -883,11 +891,20 @@ def prompt_next_task_after_done() -> str | None:
 
 def build_round_messages(task: str, codex_result: dict[str, Any], decision: dict[str, Any]) -> list[dict[str, Any]]:
     codex_content = codex_result.get("final_message") or "\n".join(str(codex_result.get("stderr", "")).splitlines()[-20:])
-    return [
+    messages = [
         {"role": "user", "content": task},
         {"role": "main agent", "content": codex_content or "[empty]"},
         {"role": "main agent", "content": json.dumps(decision, ensure_ascii=False)},
     ]
+    judge_user_prompt = ""
+    for field in ("user_prompt", "prompt"):
+        value = decision.get(field)
+        if isinstance(value, str) and value.strip():
+            judge_user_prompt = value.strip()
+            break
+    if judge_user_prompt:
+        messages.append({"role": "judge", "content": judge_user_prompt})
+    return messages
 
 
 def _resolve_commit_message_model(manager_model: str | None, manager_models: list[str] | None) -> str:
