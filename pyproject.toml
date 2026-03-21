@@ -31,5 +31,8 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+codex_supervisor = ["default/*"]
+
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
