@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from openai import OpenAI
 
+from codex_supervisor.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from codex_supervisor.config import load_supervisor_config
 from codex_supervisor.services import CodexService, GitService
 from codex_supervisor.tui import append_prompt_history, prompt_input
@@ -892,203 +893,37 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _run_init(args: argparse.Namespace) -> int:
-    output_path = Path(args.output).expanduser()
-    agents_output_path = Path(args.agents_output).expanduser()
-
-    existing_targets: list[Path] = []
-    if output_path.exists():
-        existing_targets.append(output_path)
-    if agents_output_path.exists():
-        existing_targets.append(agents_output_path)
-    if existing_targets and not args.force:
-        existing_text = ", ".join(str(p) for p in existing_targets)
-        print(f"Init target already exists: {existing_text}. Use --force to overwrite.")
-        return 2
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    agents_output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(DEFAULT_INIT_CONFIG, encoding="utf-8")
-    root_agents_path = Path("AGENTS.md")
-    if root_agents_path.exists():
-        agents_text = root_agents_path.read_text(encoding="utf-8")
-    else:
-        agents_text = DEFAULT_INIT_AGENTS
-    agents_output_path.write_text(agents_text, encoding="utf-8")
-    print(f"Created config: {output_path}")
-    print(f"Created agents file: {agents_output_path}")
-    return 0
+    return run_init_command(
+        output=args.output,
+        agents_output=args.agents_output,
+        force=args.force,
+        default_init_config=DEFAULT_INIT_CONFIG,
+        default_init_agents=DEFAULT_INIT_AGENTS,
+    )
 
 
 def _run_loop(args: argparse.Namespace) -> int:
-    config = load_supervisor_config(Path(args.config) if args.config else None)
-
-    repo_path = Path(args.repo_path or config.workers.repo_path).resolve()
-    codex_bin = args.codex_bin or config.workers.codex_bin
-    codex_model = args.codex_model if args.codex_model is not None else config.workers.model
-    skip_git_repo_check = config.workers.skip_git_repo_check
-    full_auto = config.workers.full_auto
-    use_git_worktree = getattr(config.workers, "use_git_worktree", True)
-    proxy_env, clear_proxy_env = config.workers.proxy.to_env()
-
-    manager_models = [m for m in (config.manager.models or []) if m]
-    judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
-    commit_message_model = _resolve_commit_message_model(config.manager.model, manager_models)
-    manager_cfg = config.manager
-    if args.base_url is not None:
-        base_url = args.base_url
-    else:
-        base_url = manager_cfg.base_url
-
-    if args.api_key is not None:
-        api_key = args.api_key
-    else:
-        api_key = manager_cfg.api_key
-
-    if not api_key:
-        print("Missing API key. Provide manager.api_key in config, or --api-key.")
-        return 2
-
-    client = OpenAI(api_key=api_key, base_url=base_url)
-    next_task_seed = args.task.strip() if args.task else None
-    if args.task is not None and not next_task_seed:
-        print("Empty task.")
-        return 2
-
-    goal = ""
-    current_task = ""
-    rounds: list[dict[str, Any]] = []
-    active_session_id = resolve_resume_session_id(args.resume)
-
-    if args.resume and not active_session_id:
-        print("Invalid --resume value. Provide a non-empty session id, or a conversation log with rounds[].session_id.")
-        return 2
-
-    if active_session_id:
-        print(f"Resume session: {active_session_id}")
-
-    final_status = "no_task"
-    exit_code = 1
-
-    while True:
-        task = next_task_seed if next_task_seed is not None else prompt_task()
-        next_task_seed = None
-        if task is None:
-            if not rounds:
-                print("No task provided.")
-                return 2
-            final_status = "stopped_by_user"
-            exit_code = 0
-            break
-
-        goal = task
-        current_task = task
-        final_status = "max_rounds_reached"
-        exit_code = 1
-
-        try:
-            for i in range(1, args.max_rounds + 1):
-                print(f"\n[Round {i}] task: {current_task}")
-                codex_result = run_codex_exec(
-                    task=current_task,
-                    repo_path=repo_path,
-                    codex_bin=codex_bin,
-                    codex_model=codex_model,
-                    skip_git_repo_check=skip_git_repo_check,
-                    full_auto=full_auto,
-                    proxy_env=proxy_env,
-                    clear_proxy_env=clear_proxy_env,
-                    use_git_worktree=use_git_worktree,
-                    timeout_seconds=args.codex_timeout_seconds,
-                    commit_message_api_key=api_key,
-                    commit_message_base_url=base_url,
-                    commit_message_model=commit_message_model,
-                    resume_session_id=active_session_id,
-                )
-                if codex_result["session_id"]:
-                    active_session_id = codex_result["session_id"]
-                print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
-                if codex_result["final_message"]:
-                    print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
-                elif codex_result["stderr"]:
-                    print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
-                activity_summary = codex_result.get("activity_summary") or _freeze_activity_summary(_new_activity_summary())
-                print(f"[Round {i}] codex actions: {_format_activity_summary(activity_summary)}")
-                print(f"[Round {i}] codex tokens: {format_token_usage(codex_result.get('token_usage'))}")
-
-                decision = judge_next_step(
-                    client=client,
-                    judge_model=judge_model,
-                    goal=goal,
-                    last_task=current_task,
-                    codex_result=codex_result,
-                )
-                print(f"[Round {i}] judge: {json.dumps(decision, ensure_ascii=False)}")
-
-                round_record = {
-                    "round": len(rounds) + 1,
-                    "task": current_task,
-                    "codex_returncode": codex_result["returncode"],
-                    "session_id": codex_result["session_id"],
-                    "session_id_missing": codex_result["session_id_missing"],
-                    "codex_token_usage": codex_result.get("token_usage"),
-                    "codex_activity_summary": activity_summary,
-                    "codex_final_message": codex_result["final_message"],
-                    "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
-                    "judge_decision": decision,
-                    "messages": build_round_messages(current_task, codex_result, decision),
-                }
-                rounds.append(round_record)
-
-                if decision["done"]:
-                    next_goal = prompt_next_task_after_done()
-                    if next_goal is None:
-                        final_status = "done"
-                        exit_code = 0
-                        break
-                    goal = next_goal
-                    current_task = next_goal
-                    continue
-
-                next_task = decision.get("next_task", "").strip()
-                if not next_task:
-                    print("\nStop: judge did not provide next_task.")
-                    final_status = "missing_next_task"
-                    exit_code = 1
-                    break
-                current_task = next_task
-        except KeyboardInterrupt:
-            append_prompt_history("task", TASK_CANCELLED_HISTORY_ENTRY)
-            print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
-            continue
-
-        if final_status == "max_rounds_reached":
-            print("\nStop: reached max rounds.")
-
-        break
-
-    conversation_payload = {
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "repo_path": str(repo_path),
-        "goal": goal,
-        "status": final_status,
-        "max_rounds": args.max_rounds,
-        "codex_token_usage_total": summarize_token_usage(rounds),
-        "rounds": rounds,
-    }
-    conversation_log_path = resolve_conversation_log_path(path_text=args.conversation_log, rounds=rounds)
-    write_conversation_log(conversation_log_path, conversation_payload)
-    print(f"Conversation log written to: {conversation_log_path}")
-    print(f"Conversation JSON endpoint (when UI is running): /api/conversation")
-
-    if args.serve_ui:
-        serve_conversation_ui(
-            path=conversation_log_path,
-            host=args.ui_host,
-            port=args.ui_port,
-            ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
-        )
-
-    return exit_code
+    deps = RunLoopDeps(
+        load_supervisor_config=load_supervisor_config,
+        resolve_commit_message_model=_resolve_commit_message_model,
+        resolve_resume_session_id=resolve_resume_session_id,
+        prompt_task=prompt_task,
+        run_codex_exec=run_codex_exec,
+        freeze_activity_summary=_freeze_activity_summary,
+        new_activity_summary=_new_activity_summary,
+        format_activity_summary=_format_activity_summary,
+        format_token_usage=format_token_usage,
+        judge_next_step=judge_next_step,
+        build_round_messages=build_round_messages,
+        prompt_next_task_after_done=prompt_next_task_after_done,
+        summarize_token_usage=summarize_token_usage,
+        resolve_conversation_log_path=resolve_conversation_log_path,
+        write_conversation_log=write_conversation_log,
+        serve_conversation_ui=serve_conversation_ui,
+        append_prompt_history=append_prompt_history,
+        task_cancelled_history_entry=TASK_CANCELLED_HISTORY_ENTRY,
+    )
+    return run_loop_command(args, deps)
 
 
 def main() -> int:
@@ -1096,7 +931,7 @@ def main() -> int:
     if args.command == "init":
         return _run_init(args)
     if args.command == "resume":
-        args.resume = args.resume_target
+        return run_resume_command(args, _run_loop)
     return _run_loop(args)
 
 

@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import argparse
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from openai import OpenAI
+
+
+@dataclass(frozen=True)
+class RunLoopDeps:
+    load_supervisor_config: Any
+    resolve_commit_message_model: Any
+    resolve_resume_session_id: Any
+    prompt_task: Any
+    run_codex_exec: Any
+    freeze_activity_summary: Any
+    new_activity_summary: Any
+    format_activity_summary: Any
+    format_token_usage: Any
+    judge_next_step: Any
+    build_round_messages: Any
+    prompt_next_task_after_done: Any
+    summarize_token_usage: Any
+    resolve_conversation_log_path: Any
+    write_conversation_log: Any
+    serve_conversation_ui: Any
+    append_prompt_history: Any
+    task_cancelled_history_entry: str
+
+
+def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
+    config = deps.load_supervisor_config(Path(args.config) if args.config else None)
+
+    repo_path = Path(args.repo_path or config.workers.repo_path).resolve()
+    codex_bin = args.codex_bin or config.workers.codex_bin
+    codex_model = args.codex_model if args.codex_model is not None else config.workers.model
+    skip_git_repo_check = config.workers.skip_git_repo_check
+    full_auto = config.workers.full_auto
+    use_git_worktree = getattr(config.workers, "use_git_worktree", True)
+    proxy_env, clear_proxy_env = config.workers.proxy.to_env()
+
+    manager_models = [m for m in (config.manager.models or []) if m]
+    judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
+    commit_message_model = deps.resolve_commit_message_model(config.manager.model, manager_models)
+    manager_cfg = config.manager
+    if args.base_url is not None:
+        base_url = args.base_url
+    else:
+        base_url = manager_cfg.base_url
+
+    if args.api_key is not None:
+        api_key = args.api_key
+    else:
+        api_key = manager_cfg.api_key
+
+    if not api_key:
+        print("Missing API key. Provide manager.api_key in config, or --api-key.")
+        return 2
+
+    client = OpenAI(api_key=api_key, base_url=base_url)
+    next_task_seed = args.task.strip() if args.task else None
+    if args.task is not None and not next_task_seed:
+        print("Empty task.")
+        return 2
+
+    goal = ""
+    current_task = ""
+    rounds: list[dict[str, Any]] = []
+    active_session_id = deps.resolve_resume_session_id(args.resume)
+
+    if args.resume and not active_session_id:
+        print("Invalid --resume value. Provide a non-empty session id, or a conversation log with rounds[].session_id.")
+        return 2
+
+    if active_session_id:
+        print(f"Resume session: {active_session_id}")
+
+    final_status = "no_task"
+    exit_code = 1
+
+    while True:
+        task = next_task_seed if next_task_seed is not None else deps.prompt_task()
+        next_task_seed = None
+        if task is None:
+            if not rounds:
+                print("No task provided.")
+                return 2
+            final_status = "stopped_by_user"
+            exit_code = 0
+            break
+
+        goal = task
+        current_task = task
+        final_status = "max_rounds_reached"
+        exit_code = 1
+
+        try:
+            for i in range(1, args.max_rounds + 1):
+                print(f"\n[Round {i}] task: {current_task}")
+                codex_result = deps.run_codex_exec(
+                    task=current_task,
+                    repo_path=repo_path,
+                    codex_bin=codex_bin,
+                    codex_model=codex_model,
+                    skip_git_repo_check=skip_git_repo_check,
+                    full_auto=full_auto,
+                    proxy_env=proxy_env,
+                    clear_proxy_env=clear_proxy_env,
+                    use_git_worktree=use_git_worktree,
+                    timeout_seconds=args.codex_timeout_seconds,
+                    commit_message_api_key=api_key,
+                    commit_message_base_url=base_url,
+                    commit_message_model=commit_message_model,
+                    resume_session_id=active_session_id,
+                )
+                if codex_result["session_id"]:
+                    active_session_id = codex_result["session_id"]
+                print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
+                if codex_result["final_message"]:
+                    print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
+                elif codex_result["stderr"]:
+                    print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
+                activity_summary = codex_result.get("activity_summary") or deps.freeze_activity_summary(deps.new_activity_summary())
+                print(f"[Round {i}] codex actions: {deps.format_activity_summary(activity_summary)}")
+                print(f"[Round {i}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
+
+                decision = deps.judge_next_step(
+                    client=client,
+                    judge_model=judge_model,
+                    goal=goal,
+                    last_task=current_task,
+                    codex_result=codex_result,
+                )
+                print(f"[Round {i}] judge: {json.dumps(decision, ensure_ascii=False)}")
+
+                round_record = {
+                    "round": len(rounds) + 1,
+                    "task": current_task,
+                    "codex_returncode": codex_result["returncode"],
+                    "session_id": codex_result["session_id"],
+                    "session_id_missing": codex_result["session_id_missing"],
+                    "codex_token_usage": codex_result.get("token_usage"),
+                    "codex_activity_summary": activity_summary,
+                    "codex_final_message": codex_result["final_message"],
+                    "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
+                    "judge_decision": decision,
+                    "messages": deps.build_round_messages(current_task, codex_result, decision),
+                }
+                rounds.append(round_record)
+
+                if decision["done"]:
+                    next_goal = deps.prompt_next_task_after_done()
+                    if next_goal is None:
+                        final_status = "done"
+                        exit_code = 0
+                        break
+                    goal = next_goal
+                    current_task = next_goal
+                    continue
+
+                next_task = decision.get("next_task", "").strip()
+                if not next_task:
+                    print("\nStop: judge did not provide next_task.")
+                    final_status = "missing_next_task"
+                    exit_code = 1
+                    break
+                current_task = next_task
+        except KeyboardInterrupt:
+            deps.append_prompt_history("task", deps.task_cancelled_history_entry)
+            print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
+            continue
+
+        if final_status == "max_rounds_reached":
+            print("\nStop: reached max rounds.")
+
+        break
+
+    conversation_payload = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "repo_path": str(repo_path),
+        "goal": goal,
+        "status": final_status,
+        "max_rounds": args.max_rounds,
+        "codex_token_usage_total": deps.summarize_token_usage(rounds),
+        "rounds": rounds,
+    }
+    conversation_log_path = deps.resolve_conversation_log_path(path_text=args.conversation_log, rounds=rounds)
+    deps.write_conversation_log(conversation_log_path, conversation_payload)
+    print(f"Conversation log written to: {conversation_log_path}")
+    print(f"Conversation JSON endpoint (when UI is running): /api/conversation")
+
+    if args.serve_ui:
+        deps.serve_conversation_ui(
+            path=conversation_log_path,
+            host=args.ui_host,
+            port=args.ui_port,
+            ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
+        )
+
+    return exit_code
