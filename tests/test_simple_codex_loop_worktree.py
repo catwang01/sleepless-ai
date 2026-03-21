@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+from pathlib import Path
+
+
+def _load_module():
+    module_path = Path(__file__).resolve().parents[1] / "scripts" / "simple_codex_loop.py"
+    spec = importlib.util.spec_from_file_location("simple_codex_loop_module", module_path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_run_codex_exec_uses_worktree_and_merges(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    calls: list[tuple[list[str], Path]] = []
+    state: dict[str, Path] = {}
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        cwd_path = Path(cwd) if cwd is not None else tmp_path
+        calls.append((list(cmd), cwd_path))
+        if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="true\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:3] == ["git", "worktree", "add"]:
+            worktree_path = Path(cmd[5])
+            worktree_path.mkdir(parents=True, exist_ok=True)
+            state["worktree"] = worktree_path
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[0] == "fake-codex":
+            out_idx = cmd.index("-o")
+            output_file = Path(cmd[out_idx + 1])
+            output_file.write_text("done", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout="sess_123\n", stderr="")
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=" M src/app.py\n", stderr="")
+        if cmd[:3] == ["git", "add", "-A"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "commit"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="[branch] commit", stderr="")
+        if cmd[:2] == ["git", "merge"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.run_codex_exec(
+        task="ship feature",
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        codex_model=None,
+        skip_git_repo_check=False,
+        full_auto=False,
+        proxy_env={},
+        clear_proxy_env=False,
+        use_git_worktree=True,
+    )
+
+    codex_cwd = next(cwd for cmd, cwd in calls if cmd[0] == "fake-codex")
+    assert codex_cwd == state["worktree"]
+    assert result["worktree"]["finalized"] is True
+    assert result["worktree"]["committed"] is True
+
+
+def test_run_codex_exec_worktree_no_changes_skips_commit_and_merge(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    calls: list[tuple[list[str], Path]] = []
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        cwd_path = Path(cwd) if cwd is not None else tmp_path
+        calls.append((list(cmd), cwd_path))
+        if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="true\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:3] == ["git", "worktree", "add"]:
+            worktree_path = Path(cmd[5])
+            worktree_path.mkdir(parents=True, exist_ok=True)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[0] == "fake-codex":
+            out_idx = cmd.index("-o")
+            output_file = Path(cmd[out_idx + 1])
+            output_file.write_text("done", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout="sess_123\n", stderr="")
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:3] == ["git", "add", "-A"] or cmd[:2] == ["git", "commit"] or cmd[:2] == ["git", "merge"]:
+            raise AssertionError(f"should not call {cmd}")
+        raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.run_codex_exec(
+        task="ship feature",
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        codex_model=None,
+        skip_git_repo_check=False,
+        full_auto=False,
+        proxy_env={},
+        clear_proxy_env=False,
+        use_git_worktree=True,
+    )
+
+    assert result["worktree"]["finalized"] is True
+    assert result["worktree"]["committed"] is False

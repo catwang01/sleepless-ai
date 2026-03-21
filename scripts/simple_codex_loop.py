@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -130,7 +131,14 @@ def run_codex_exec(
     full_auto: bool,
     proxy_env: dict[str, str],
     clear_proxy_env: bool,
+    use_git_worktree: bool,
 ) -> dict[str, Any]:
+    worktree_info: dict[str, Any] | None = None
+    run_repo_path = repo_path
+    if use_git_worktree and _is_git_repo(repo_path):
+        worktree_info = _prepare_codex_worktree(repo_path)
+        run_repo_path = Path(worktree_info["path"])
+
     with tempfile.NamedTemporaryFile(delete=False) as fh:
         output_file = Path(fh.name)
 
@@ -158,23 +166,25 @@ def run_codex_exec(
             env.pop(key, None)
     env.update(proxy_env)
 
-    proc = subprocess.run(
-        cmd,
-        cwd=repo_path,
-        check=False,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    final_message = ""
-    if output_file.exists():
-        final_message = output_file.read_text(encoding="utf-8").strip()
-        output_file.unlink(missing_ok=True)
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=run_repo_path,
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+    finally:
+        final_message = ""
+        if output_file.exists():
+            final_message = output_file.read_text(encoding="utf-8").strip()
+            output_file.unlink(missing_ok=True)
 
     combined_output = "\n".join([proc.stdout, proc.stderr, final_message])
     session_id = discover_session_id(combined_output)
 
-    return {
+    result = {
         "returncode": proc.returncode,
         "stdout": proc.stdout,
         "stderr": proc.stderr,
@@ -182,6 +192,127 @@ def run_codex_exec(
         "session_id": session_id,
         "session_id_missing": session_id is None,
         "command": cmd,
+    }
+    if worktree_info is not None:
+        finalize_result = _finalize_codex_worktree(
+            base_repo_path=repo_path,
+            worktree_path=Path(worktree_info["path"]),
+            branch=worktree_info["branch"],
+            commit_message=f"chore: apply codex result for task '{task[:40]}'",
+        )
+        result["worktree"] = finalize_result
+    return result
+
+
+def _git_cmd(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _is_git_repo(repo_path: Path) -> bool:
+    result = _git_cmd(["rev-parse", "--is-inside-work-tree"], cwd=repo_path)
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
+def _current_branch(repo_path: Path) -> str | None:
+    result = _git_cmd(["rev-parse", "--abbrev-ref", "HEAD"], cwd=repo_path)
+    if result.returncode != 0:
+        return None
+    branch = result.stdout.strip()
+    if not branch or branch == "HEAD":
+        return None
+    return branch
+
+
+def _prepare_codex_worktree(repo_path: Path) -> dict[str, str]:
+    ts = int(time.time() * 1000)
+    source_branch = _current_branch(repo_path)
+    branch = f"codex-loop-{ts}"
+    worktree_root = repo_path / ".codex_supervisor_worktrees"
+    worktree_root.mkdir(parents=True, exist_ok=True)
+    worktree_path = worktree_root / f"loop-{ts}"
+
+    add_cmd = ["worktree", "add", "-b", branch, str(worktree_path)]
+    if source_branch:
+        add_cmd.append(source_branch)
+    add_result = _git_cmd(add_cmd, cwd=repo_path)
+    if add_result.returncode != 0:
+        raise RuntimeError(f"failed to create codex worktree: {add_result.stderr.strip()}")
+
+    return {"path": str(worktree_path), "branch": branch}
+
+
+def _finalize_codex_worktree(
+    base_repo_path: Path,
+    worktree_path: Path,
+    branch: str,
+    commit_message: str,
+) -> dict[str, Any]:
+    status = _git_cmd(["status", "--porcelain"], cwd=worktree_path)
+    if status.returncode != 0:
+        return {
+            "finalized": False,
+            "error": "git status failed",
+            "returncode": status.returncode,
+            "stderr": status.stderr,
+            "branch": branch,
+            "worktree_path": str(worktree_path),
+        }
+
+    if status.stdout.strip():
+        add_result = _git_cmd(["add", "-A"], cwd=worktree_path)
+        if add_result.returncode != 0:
+            return {
+                "finalized": False,
+                "error": "git add failed",
+                "returncode": add_result.returncode,
+                "stderr": add_result.stderr,
+                "branch": branch,
+                "worktree_path": str(worktree_path),
+            }
+
+        commit_result = _git_cmd(["commit", "-m", commit_message], cwd=worktree_path)
+        if commit_result.returncode != 0:
+            return {
+                "finalized": False,
+                "error": "git commit failed",
+                "returncode": commit_result.returncode,
+                "stderr": commit_result.stderr,
+                "branch": branch,
+                "worktree_path": str(worktree_path),
+            }
+
+        merge_result = _git_cmd(["merge", "--no-ff", "--no-edit", branch], cwd=base_repo_path)
+        if merge_result.returncode != 0:
+            return {
+                "finalized": False,
+                "error": "git merge failed",
+                "returncode": merge_result.returncode,
+                "stderr": merge_result.stderr,
+                "branch": branch,
+            }
+
+    remove_result = _git_cmd(["worktree", "remove", str(worktree_path), "--force"], cwd=base_repo_path)
+    if remove_result.returncode != 0:
+        return {
+            "finalized": False,
+            "error": "git worktree remove failed",
+            "returncode": remove_result.returncode,
+            "stderr": remove_result.stderr,
+            "worktree_path": str(worktree_path),
+            "branch": branch,
+        }
+
+    return {
+        "finalized": True,
+        "committed": bool(status.stdout.strip()),
+        "merged_branch": branch,
+        "removed_worktree_path": str(worktree_path),
     }
 
 
@@ -373,6 +504,7 @@ def main() -> int:
     codex_model = args.codex_model if args.codex_model is not None else config.workers.model
     skip_git_repo_check = config.workers.skip_git_repo_check
     full_auto = config.workers.full_auto
+    use_git_worktree = getattr(config.workers, "use_git_worktree", True)
     proxy_env, clear_proxy_env = config.workers.proxy.to_env()
 
     manager_models = [m for m in (config.manager.models or []) if m]
@@ -414,6 +546,7 @@ def main() -> int:
             full_auto=full_auto,
             proxy_env=proxy_env,
             clear_proxy_env=clear_proxy_env,
+            use_git_worktree=use_git_worktree,
         )
         print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
         if codex_result["final_message"]:
