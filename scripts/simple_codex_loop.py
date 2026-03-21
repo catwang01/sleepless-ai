@@ -63,6 +63,79 @@ _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
 
 
+def _new_activity_summary() -> dict[str, Any]:
+    return {
+        "read_files": set(),
+        "modified_files": set(),
+        "deleted_files": set(),
+        "searches": 0,
+        "commands": 0,
+    }
+
+
+def _extract_path_from_action_message(message: str) -> str | None:
+    if ":" not in message:
+        return None
+    payload = message.split(":", 1)[1].strip()
+    if not payload:
+        return None
+    path = payload.split(" (", 1)[0].strip()
+    return path or None
+
+
+def _record_activity(summary: dict[str, Any], message: str) -> None:
+    if message.startswith("读取文件:"):
+        path = _extract_path_from_action_message(message)
+        if path:
+            summary["read_files"].add(path)
+        return
+    if message.startswith("修改文件:"):
+        path = _extract_path_from_action_message(message)
+        if path:
+            summary["modified_files"].add(path)
+        return
+    if message.startswith("删除文件:"):
+        path = _extract_path_from_action_message(message)
+        if path:
+            summary["deleted_files"].add(path)
+        return
+    if message.startswith("搜索内容:") or message.startswith("搜索文件:"):
+        summary["searches"] += 1
+        return
+    if message.startswith("运行命令:"):
+        summary["commands"] += 1
+        return
+    if message.startswith("查看目录:"):
+        summary["commands"] += 1
+        return
+
+
+def _freeze_activity_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    read_files = sorted(summary["read_files"])
+    modified_files = sorted(summary["modified_files"])
+    deleted_files = sorted(summary["deleted_files"])
+    return {
+        "read_file_count": len(read_files),
+        "modified_file_count": len(modified_files),
+        "deleted_file_count": len(deleted_files),
+        "search_count": int(summary["searches"]),
+        "command_count": int(summary["commands"]),
+        "read_files": read_files,
+        "modified_files": modified_files,
+        "deleted_files": deleted_files,
+    }
+
+
+def _format_activity_summary(summary: dict[str, Any]) -> str:
+    return (
+        f"读文件 {summary['read_file_count']} 个, "
+        f"改文件 {summary['modified_file_count']} 个, "
+        f"删文件 {summary['deleted_file_count']} 个, "
+        f"搜索 {summary['search_count']} 次, "
+        f"命令 {summary['command_count']} 条"
+    )
+
+
 def prompt_task() -> str | None:
     while True:
         try:
@@ -183,10 +256,12 @@ def run_codex_exec(
         resume_session_id=resume_session_id,
     )
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
+    activity = _new_activity_summary()
     def _emit_stdout(line: str) -> None:
         message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stdout")
         if not message:
             return
+        _record_activity(activity, message)
         sys.stdout.write(f"[codex] {message}\n")
         sys.stdout.flush()
 
@@ -194,6 +269,7 @@ def run_codex_exec(
         message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stderr")
         if not message:
             return
+        _record_activity(activity, message)
         sys.stderr.write(f"[codex] {message}\n")
         sys.stderr.flush()
 
@@ -225,6 +301,7 @@ def run_codex_exec(
         "session_id_missing": session_id is None,
         "token_usage": token_usage,
         "command": cmd,
+        "activity_summary": _freeze_activity_summary(activity),
     }
     if worktree_info is not None:
         finalize_result = _finalize_codex_worktree(
@@ -831,6 +908,8 @@ def main() -> int:
                     print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
                 elif codex_result["stderr"]:
                     print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
+                activity_summary = codex_result.get("activity_summary") or _freeze_activity_summary(_new_activity_summary())
+                print(f"[Round {i}] codex actions: {_format_activity_summary(activity_summary)}")
                 print(f"[Round {i}] codex tokens: {format_token_usage(codex_result.get('token_usage'))}")
 
                 decision = judge_next_step(
@@ -849,6 +928,7 @@ def main() -> int:
                     "session_id": codex_result["session_id"],
                     "session_id_missing": codex_result["session_id_missing"],
                     "codex_token_usage": codex_result.get("token_usage"),
+                    "codex_activity_summary": activity_summary,
                     "codex_final_message": codex_result["final_message"],
                     "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
                     "judge_decision": decision,

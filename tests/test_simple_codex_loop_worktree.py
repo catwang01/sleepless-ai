@@ -284,3 +284,54 @@ def test_run_codex_exec_uses_resume_session_id(monkeypatch, tmp_path: Path) -> N
     resume_idx = seen_cmd.index("resume")
     assert seen_cmd[resume_idx + 1] == "sess_prev_001"
     assert seen_cmd[resume_idx + 2] == "continue task"
+
+
+def test_run_codex_exec_returns_activity_summary(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="false\n", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    stdout_text = "\n".join(
+        [
+            '{"type":"tool_call","name":"read_file","path":"src/a.py","start_line":1,"end_line":10}',
+            '{"type":"tool_call","name":"apply_patch","path":"src/a.py"}',
+            '{"type":"tool_call","name":"search_query","query":"TODO"}',
+            '{"type":"tool_call","tool_name":"exec_command","arguments":{"cmd":"ls -la"}}',
+            "sess_activity",
+            "",
+        ]
+    )
+
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        del stdout, stderr, text, bufsize, env
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text=stdout_text)
+
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
+
+    result = module.run_codex_exec(
+        task="activity summary",
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        codex_model=None,
+        skip_git_repo_check=False,
+        full_auto=False,
+        proxy_env={},
+        clear_proxy_env=False,
+        use_git_worktree=False,
+    )
+
+    summary = result["activity_summary"]
+    assert summary["read_file_count"] == 1
+    assert summary["modified_file_count"] == 1
+    assert summary["search_count"] == 1
+    assert summary["command_count"] == 1
+    assert summary["read_files"] == ["src/a.py"]
+    assert summary["modified_files"] == ["src/a.py"]
