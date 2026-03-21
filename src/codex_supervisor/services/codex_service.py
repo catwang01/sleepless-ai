@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from threading import Thread
+from typing import Any, Optional, TextIO
+
+
+UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
+)
+TOKEN_USAGE_ALIASES = {
+    "input_tokens": ("input_tokens", "prompt_tokens", "inputTokenCount"),
+    "output_tokens": ("output_tokens", "completion_tokens", "outputTokenCount"),
+    "total_tokens": ("total_tokens", "totalTokenCount"),
+}
+PROXY_ENV_KEYS = (
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+)
+
+
+class CodexService:
+    def __init__(self, *, subprocess_module: Any = subprocess) -> None:
+        self._subprocess = subprocess_module
+
+    def build_subprocess_env(self, *, proxy_env: dict[str, str], clear_proxy_env: bool) -> dict[str, str]:
+        env = dict(os.environ)
+        if clear_proxy_env:
+            for key in PROXY_ENV_KEYS:
+                env.pop(key, None)
+        env.update(proxy_env)
+        return env
+
+    def run_exec_once(
+        self,
+        cmd: list[str],
+        *,
+        cwd: Path,
+        timeout: int,
+        env: dict[str, str],
+    ) -> subprocess.CompletedProcess[str]:
+        try:
+            return self._subprocess.run(
+                cmd,
+                cwd=cwd,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=env,
+            )
+        except self._subprocess.TimeoutExpired as exc:
+            return self._subprocess.CompletedProcess(
+                args=cmd,
+                returncode=124,
+                stdout=(exc.stdout if isinstance(exc.stdout, str) else ""),
+                stderr=((exc.stderr if isinstance(exc.stderr, str) else "") + f"\nTimed out after {timeout}s"),
+            )
+
+    def run_exec_streaming(
+        self,
+        cmd: list[str],
+        *,
+        cwd: Path,
+        timeout: int,
+        env: dict[str, str],
+    ) -> tuple[int, str, str]:
+        proc = self._subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=self._subprocess.PIPE,
+            stderr=self._subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+        stdout_chunks: list[str] = []
+        stderr_chunks: list[str] = []
+
+        def _drain(stream: Optional[TextIO], chunks: list[str]) -> None:
+            if stream is None:
+                return
+            while True:
+                line = stream.readline()
+                if line == "":
+                    break
+                chunks.append(line)
+
+        out_thread = Thread(target=_drain, args=(proc.stdout, stdout_chunks), daemon=True)
+        err_thread = Thread(target=_drain, args=(proc.stderr, stderr_chunks), daemon=True)
+        out_thread.start()
+        err_thread.start()
+
+        returncode: int
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except self._subprocess.TimeoutExpired:
+            proc.kill()
+            returncode = 124
+            stderr_chunks.append(f"\nTimed out after {timeout}s")
+        finally:
+            out_thread.join(timeout=1)
+            err_thread.join(timeout=1)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+        return returncode, "".join(stdout_chunks), "".join(stderr_chunks)
+
+    @staticmethod
+    def sanitize_stderr(*, stderr: str, returncode: int, final_message: str) -> str:
+        if not stderr:
+            return ""
+        lowered = stderr.lower()
+        has_transport_marker = "unexpectedcontenttype" in lowered or "channel closed" in lowered
+        if has_transport_marker and returncode == 0 and final_message.strip():
+            return ""
+        return stderr
+
+    @staticmethod
+    def _int_like(value: object) -> Optional[int]:
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if cleaned.isdigit():
+                return int(cleaned)
+        return None
+
+    @classmethod
+    def _usage_from_payload(cls, payload: dict[str, object]) -> Optional[dict[str, int]]:
+        usage: dict[str, int] = {}
+        for normalized_key, aliases in TOKEN_USAGE_ALIASES.items():
+            for alias in aliases:
+                parsed = cls._int_like(payload.get(alias))
+                if parsed is not None:
+                    usage[normalized_key] = parsed
+                    break
+
+        if "total_tokens" not in usage and ("input_tokens" in usage or "output_tokens" in usage):
+            usage["total_tokens"] = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+        return usage or None
+
+    @classmethod
+    def _walk_json(cls, obj: object, max_depth: int = 5, depth: int = 0):
+        if depth > max_depth:
+            return
+        if isinstance(obj, dict):
+            yield obj
+            for value in obj.values():
+                yield from cls._walk_json(value, max_depth=max_depth, depth=depth + 1)
+        elif isinstance(obj, list):
+            for item in obj:
+                yield from cls._walk_json(item, max_depth=max_depth, depth=depth + 1)
+
+    @classmethod
+    def discover_token_usage(cls, output: str) -> Optional[dict[str, int]]:
+        best: Optional[dict[str, int]] = None
+        best_score: tuple[int, int, int] = (0, 0, -1)
+        for raw_line in output.splitlines():
+            line = raw_line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            for candidate in cls._walk_json(payload):
+                if not isinstance(candidate, dict):
+                    continue
+                usage = cls._usage_from_payload(candidate)
+                if usage is None:
+                    continue
+                score = (
+                    1 if "total_tokens" in usage else 0,
+                    len(usage),
+                    usage.get("total_tokens", usage.get("input_tokens", 0) + usage.get("output_tokens", 0)),
+                )
+                if score >= best_score:
+                    best = usage
+                    best_score = score
+        return best
+
+    @staticmethod
+    def _extract_line_session_id(line: str, *, require_uuid: bool) -> Optional[str]:
+        if line.startswith("{"):
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                payload = None
+            if isinstance(payload, dict):
+                for key in ("session_id", "conversation_id", "thread_id", "id"):
+                    value = payload.get(key)
+                    if isinstance(value, str) and value.strip():
+                        if require_uuid and not UUID_RE.fullmatch(value):
+                            continue
+                        return value
+                session = payload.get("session")
+                if isinstance(session, dict):
+                    sid = session.get("id")
+                    if isinstance(sid, str) and sid.strip():
+                        if require_uuid and not UUID_RE.fullmatch(sid):
+                            return None
+                        return sid
+
+        uuid_match = UUID_RE.search(line)
+        if uuid_match:
+            return uuid_match.group(0)
+
+        return None
+
+    @classmethod
+    def discover_session_id(cls, output: str, *, require_uuid: bool = True) -> Optional[str]:
+        for raw_line in output.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            extracted = cls._extract_line_session_id(line, require_uuid=require_uuid)
+            if extracted:
+                return extracted
+        return None
