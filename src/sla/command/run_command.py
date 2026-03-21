@@ -338,9 +338,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     }
                     rounds.append(round_record)
 
-                    if bool(decision.get("allow_merge")):
-                        _merge_if_requested("allow_merge")
-
                     if decision["done"]:
                         while True:
                             next_goal = deps.prompt_next_task_after_done()
