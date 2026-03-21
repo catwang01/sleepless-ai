@@ -551,9 +551,13 @@ def _generate_commit_message_from_staged_diff(
 
 
 def _normalize_commit_message(raw: str) -> str | None:
+    blocked_exact = {"<think>", "think", "<analysis>", "analysis"}
     for line in raw.splitlines():
         msg = line.strip().strip("`").strip('"').strip("'")
         if not msg:
+            continue
+        lowered = msg.lower()
+        if lowered in blocked_exact:
             continue
         if len(msg) > 120:
             msg = msg[:120].rstrip()

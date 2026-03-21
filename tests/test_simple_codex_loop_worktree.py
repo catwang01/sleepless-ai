@@ -207,6 +207,14 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
     assert commit_messages == ["feat: summarize staged worktree changes"]
 
 
+def test_normalize_commit_message_rejects_placeholder_tokens() -> None:
+    module = _load_module()
+    assert module._normalize_commit_message("<think>\nfeat: summarize staged worktree changes") == (
+        "feat: summarize staged worktree changes"
+    )
+    assert module._normalize_commit_message("analysis") is None
+
+
 def test_run_codex_exec_applies_proxy_env(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     seen_env: dict[str, str] = {}

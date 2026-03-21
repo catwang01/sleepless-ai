@@ -204,6 +204,11 @@ def test_finalize_worker_uses_llm_message_when_commit_message_missing(monkeypatc
     assert commit_messages == ["feat: generate commit message from staged diff"]
 
 
+def test_normalize_commit_message_rejects_placeholder_tokens() -> None:
+    assert CodexWorker._normalize_commit_message("<think>\nfeat: add command router") == "feat: add command router"
+    assert CodexWorker._normalize_commit_message("analysis") is None
+
+
 def test_worker_run_applies_proxy_env_when_spawning_codex(monkeypatch, tmp_path: Path) -> None:
     seen_env: dict[str, str] = {}
 
