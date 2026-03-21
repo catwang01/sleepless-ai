@@ -21,6 +21,7 @@ class RunLoopDeps:
     new_activity_summary: Any
     format_activity_summary: Any
     format_token_usage: Any
+    main_agent_prepare_task: Any
     judge_next_step: Any
     build_round_messages: Any
     prompt_next_task_after_done: Any
@@ -44,6 +45,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     proxy_env, clear_proxy_env = config.workers.proxy.to_env()
 
     manager_models = [m for m in (config.manager.models or []) if m]
+    manager_model = (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
     judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
     commit_message_model = deps.resolve_commit_message_model(config.manager.model, manager_models)
     manager_cfg = config.manager
@@ -94,9 +96,15 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             break
 
         goal = task
-        current_task = task
+        current_task = deps.main_agent_prepare_task(
+            client=client,
+            manager_model=manager_model,
+            user_task=task,
+            goal=goal,
+        )
         final_status = "max_rounds_reached"
         exit_code = 1
+        print(f"[Main Agent] task for codex:\n{current_task}")
 
         try:
             for i in range(1, args.max_rounds + 1):
@@ -159,7 +167,13 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         exit_code = 0
                         break
                     goal = next_goal
-                    current_task = next_goal
+                    current_task = deps.main_agent_prepare_task(
+                        client=client,
+                        manager_model=manager_model,
+                        user_task=next_goal,
+                        goal=goal,
+                    )
+                    print(f"[Main Agent] task for codex:\n{current_task}")
                     continue
 
                 next_task = decision.get("next_task", "").strip()
