@@ -1,0 +1,120 @@
+# Codex Supervisor
+
+A parent agent that manages multiple Codex CLI worker sessions via `codex exec` and `codex exec resume`.
+
+## What it does
+
+- Starts with `N` workers (`--workers N`).
+- Creates and maintains one Codex session per worker.
+- Routes tasks to workers (round-robin or pinned by worker id).
+- Uses OpenAI Agents SDK for the manager reasoning/tool orchestration layer.
+
+## Requirements
+
+- Python 3.10+
+- `codex` installed and available in `PATH`
+- `OPENAI_API_KEY` set in environment
+
+## Install
+
+```bash
+pip install -e .
+```
+
+## Usage
+
+Using JSON / JSON5 config:
+
+```bash
+codex-supervisor --config config.example.json
+```
+
+You can also use JSON5 (comments, trailing commas, single quotes):
+
+```bash
+codex-supervisor --config config.local.json5
+```
+
+JSON structure:
+
+```json
+{
+  "workers": {
+    "count": 3,
+    "repo_path": ".",
+    "codex_bin": "codex",
+    "model": "gpt-5.4-mini",
+    "skip_git_repo_check": true,
+    "full_auto": true,
+    "warmup": true,
+    "warmup_prompt": "You are worker {worker_id} managed by a parent supervisor. Reply with exactly: READY-{worker_id}"
+  },
+  "manager": {
+    "agents_file": "AGENTS.md",
+    "api_key": "<YOUR_API_KEY>",
+    "api_key_env": "OPENAI_API_KEY",
+    "base_url": null,
+    "model": "gpt-5.4",
+    "models": ["gpt-5.4", "gpt-5.4-mini"],
+    "model_strategy": "round_robin",
+    "prompt": null
+  },
+  "task": "optional one-shot task"
+}
+```
+
+Manager prompt precedence:
+- `--manager-prompt` (highest)
+- `manager.prompt` in JSON config
+- `AGENTS.md` (or `manager.agents_file`)
+- built-in default prompt
+
+Manager model routing:
+- `manager.models`: list of candidate models
+- `manager.model_strategy`: `round_robin` or `first`
+- If one model fails, supervisor automatically fails over to the next model.
+
+Minimax / OpenAI-compatible setup:
+1. Put your key directly in config via `manager.api_key`, or use env mapping.
+2. Set in config:
+   - `manager.api_key`: your key (optional if using env)
+   - `manager.api_key_env`: `"MINIMAX_API_KEY"`
+   - `manager.base_url`: your OpenAI-compatible endpoint (example: `https://api.minimax.chat/v1`)
+   - `manager.models`: your Minimax model ids
+
+API key precedence:
+- `manager.api_key` (highest)
+- `manager.api_key_env` -> env var value
+- existing `OPENAI_API_KEY` in shell
+
+One-shot manager task:
+
+```bash
+codex-supervisor --workers 3 --task "Split this into 3 subtasks and dispatch to workers."
+```
+
+Interactive manager session:
+
+```bash
+codex-supervisor --workers 3
+```
+
+Examples in interactive mode:
+
+```text
+manager> show current worker status
+manager> send worker 2 to write unit tests for src/foo.py
+manager> ask all workers to produce three alternative refactor plans
+```
+
+CLI overrides config when both are provided, for example:
+
+```bash
+codex-supervisor --config config.example.json --manager-model gpt-5.4-mini --workers 5
+```
+
+## Notes
+
+- By default, commands include `--skip-git-repo-check` and `--full-auto`.
+- Warmup is enabled by default and sends a bootstrap prompt to each worker so each one has its own session.
+- If Codex fails to return a session id in output, the worker will keep running but cannot guarantee sticky resume behavior across restarts.

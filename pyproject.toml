@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-supervisor"
+version = "0.1.0"
+description = "A manager agent that maintains multiple Codex worker sessions."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "openai-agents>=0.2.0",
+  "json5>=0.9.0",
+]
+
+[project.scripts]
+codex-supervisor = "codex_supervisor.main:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

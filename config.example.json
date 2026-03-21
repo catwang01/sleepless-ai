@@ -1,0 +1,27 @@
+{
+  // Worker pool settings
+  workers: {
+    count: 3,
+    repo_path: '.',
+    codex_bin: 'codex',
+    model: 'gpt-5.4-mini',
+    skip_git_repo_check: true,
+    full_auto: true,
+    warmup: true,
+    warmup_prompt: 'You are worker {worker_id} managed by a parent supervisor. Reply with exactly: READY-{worker_id}',
+  },
+
+  // Manager LLM settings (OpenAI-compatible)
+  manager: {
+    agents_file: 'AGENTS.md',
+    api_key: '<YOUR_API_KEY>',
+    api_key_env: 'OPENAI_API_KEY',
+    base_url: null,
+    models: ['gpt-5.4', 'gpt-5.4-mini'],
+    model_strategy: 'round_robin',
+    prompt: null,
+  },
+
+  // Optional one-shot task
+  task: null,
+}
