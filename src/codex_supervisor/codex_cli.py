@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -44,6 +43,9 @@ class CodexWorker:
         proxy_env: Optional[dict[str, str]] = None,
         clear_proxy_env: bool = False,
         use_git_worktree: bool = True,
+        commit_message_api_key: Optional[str] = None,
+        commit_message_base_url: Optional[str] = None,
+        commit_message_model: Optional[str] = None,
     ) -> None:
         self.worker_id = worker_id
         self.base_repo_path = Path(repo_path).resolve()
@@ -55,6 +57,9 @@ class CodexWorker:
         self.proxy_env = proxy_env or {}
         self.clear_proxy_env = clear_proxy_env
         self.use_git_worktree = use_git_worktree
+        self.commit_message_api_key = commit_message_api_key
+        self.commit_message_base_url = commit_message_base_url
+        self.commit_message_model = commit_message_model or "gpt-5.4-mini"
         self.session_id: Optional[str] = None
         self.spawned: bool = False
         self.worktree_path: Optional[Path] = None
@@ -83,21 +88,6 @@ class CodexWorker:
             self.spawned = True
 
             try:
-                env = os.environ.copy()
-                if self.clear_proxy_env:
-                    for k in (
-                        "http_proxy",
-                        "https_proxy",
-                        "all_proxy",
-                        "no_proxy",
-                        "HTTP_PROXY",
-                        "HTTPS_PROXY",
-                        "ALL_PROXY",
-                        "NO_PROXY",
-                    ):
-                        env.pop(k, None)
-                env.update(self.proxy_env)
-
                 proc = subprocess.run(
                     cmd,
                     cwd=self.repo_path,
@@ -105,7 +95,6 @@ class CodexWorker:
                     capture_output=True,
                     text=True,
                     timeout=timeout_seconds,
-                    env=env,
                 )
                 returncode = proc.returncode
                 stdout = proc.stdout
@@ -241,8 +230,7 @@ class CodexWorker:
     def _generate_commit_message_from_staged_diff(self) -> Optional[str]:
         if not self.worktree_path:
             return None
-        api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        if not api_key:
+        if not self.commit_message_api_key:
             return None
 
         files_result = self._git_cmd(["diff", "--cached", "--name-status"], cwd=self.worktree_path)
@@ -259,16 +247,15 @@ class CodexWorker:
         if not diff_text:
             return None
 
-        model = os.getenv("CODEX_SUPERVISOR_COMMIT_MESSAGE_MODEL", "gpt-5.4-mini").strip() or "gpt-5.4-mini"
         max_diff_chars = 12000
         truncated = diff_text[:max_diff_chars]
         if len(diff_text) > max_diff_chars:
             truncated += "\n...[truncated]"
 
-        client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL"))
+        client = OpenAI(api_key=self.commit_message_api_key, base_url=self.commit_message_base_url)
         try:
             resp = client.chat.completions.create(
-                model=model,
+                model=self.commit_message_model,
                 messages=[
                     {
                         "role": "system",
@@ -402,6 +389,9 @@ class CodexWorkerPool:
         proxy_env: Optional[dict[str, str]] = None,
         clear_proxy_env: bool = False,
         use_git_worktree: bool = True,
+        commit_message_api_key: Optional[str] = None,
+        commit_message_base_url: Optional[str] = None,
+        commit_message_model: Optional[str] = None,
     ) -> None:
         if workers <= 0:
             raise ValueError("workers must be > 0")
@@ -417,6 +407,9 @@ class CodexWorkerPool:
                 proxy_env=proxy_env,
                 clear_proxy_env=clear_proxy_env,
                 use_git_worktree=use_git_worktree,
+                commit_message_api_key=commit_message_api_key,
+                commit_message_base_url=commit_message_base_url,
+                commit_message_model=commit_message_model,
             )
             for i in range(workers)
         ]

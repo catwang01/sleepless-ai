@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import Any, Literal, Mapping, MutableMapping
+from typing import Any, Literal
 
 import json5
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -82,41 +81,6 @@ class ManagerConfig(BaseModel):
         if isinstance(value, str):
             return [value]
         return value
-
-    def resolve_api_key(self, env: Mapping[str, str] | None = None) -> str | None:
-        if self.api_key:
-            return self.api_key
-        env_map = env if env is not None else os.environ
-        if self.api_key_env:
-            candidate = env_map.get(self.api_key_env)
-            if isinstance(candidate, str) and candidate.strip():
-                return candidate.strip()
-        fallback = env_map.get("OPENAI_API_KEY")
-        if isinstance(fallback, str) and fallback.strip():
-            return fallback.strip()
-        return None
-
-    def resolve_base_url(self, env: Mapping[str, str] | None = None) -> str | None:
-        if self.base_url:
-            return self.base_url
-        env_map = env if env is not None else os.environ
-        fallback = env_map.get("OPENAI_BASE_URL")
-        if isinstance(fallback, str) and fallback.strip():
-            return fallback.strip()
-        return None
-
-    def apply_auth_env(self, env: MutableMapping[str, str] | None = None) -> None:
-        env_map = env if env is not None else os.environ
-        if self.base_url:
-            env_map["OPENAI_BASE_URL"] = self.base_url
-        if self.api_key:
-            env_map["OPENAI_API_KEY"] = self.api_key
-            return
-        if not self.api_key_env:
-            return
-        candidate = env_map.get(self.api_key_env)
-        if isinstance(candidate, str) and candidate.strip() and not env_map.get("OPENAI_API_KEY"):
-            env_map["OPENAI_API_KEY"] = candidate.strip()
 
 
 class SupervisorConfig(BaseModel):

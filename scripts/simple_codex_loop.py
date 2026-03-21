@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
-import os
 import re
 import subprocess
 import sys
@@ -149,6 +148,9 @@ def run_codex_exec(
     proxy_env: dict[str, str],
     clear_proxy_env: bool,
     use_git_worktree: bool,
+    commit_message_api_key: str | None = None,
+    commit_message_base_url: str | None = None,
+    commit_message_model: str | None = None,
 ) -> dict[str, Any]:
     worktree_info: dict[str, Any] | None = None
     run_repo_path = repo_path
@@ -168,21 +170,6 @@ def run_codex_exec(
         cmd += ["-m", codex_model]
     cmd.append(task)
 
-    env = os.environ.copy()
-    if clear_proxy_env:
-        for key in (
-            "http_proxy",
-            "https_proxy",
-            "all_proxy",
-            "no_proxy",
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "ALL_PROXY",
-            "NO_PROXY",
-        ):
-            env.pop(key, None)
-    env.update(proxy_env)
-
     try:
         proc = subprocess.run(
             cmd,
@@ -190,7 +177,6 @@ def run_codex_exec(
             check=False,
             capture_output=True,
             text=True,
-            env=env,
         )
     finally:
         final_message = ""
@@ -216,6 +202,9 @@ def run_codex_exec(
             worktree_path=Path(worktree_info["path"]),
             branch=worktree_info["branch"],
             commit_message=None,
+            commit_message_api_key=commit_message_api_key,
+            commit_message_base_url=commit_message_base_url,
+            commit_message_model=commit_message_model,
         )
         result["worktree"] = finalize_result
     return result
@@ -269,6 +258,9 @@ def _finalize_codex_worktree(
     worktree_path: Path,
     branch: str,
     commit_message: str | None,
+    commit_message_api_key: str | None = None,
+    commit_message_base_url: str | None = None,
+    commit_message_model: str | None = None,
 ) -> dict[str, Any]:
     status = _git_cmd(["status", "--porcelain"], cwd=worktree_path)
     if status.returncode != 0:
@@ -296,6 +288,9 @@ def _finalize_codex_worktree(
         resolved_message, source = _resolve_commit_message(
             worktree_path=worktree_path,
             commit_message=commit_message,
+            api_key=commit_message_api_key,
+            base_url=commit_message_base_url,
+            model=commit_message_model,
         )
         commit_result = _git_cmd(["commit", "-m", resolved_message], cwd=worktree_path)
         if commit_result.returncode != 0:
@@ -341,19 +336,34 @@ def _finalize_codex_worktree(
     }
 
 
-def _resolve_commit_message(worktree_path: Path, commit_message: str | None) -> tuple[str, str]:
+def _resolve_commit_message(
+    worktree_path: Path,
+    commit_message: str | None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    model: str | None = None,
+) -> tuple[str, str]:
     if commit_message and commit_message.strip():
         return commit_message.strip(), "user"
 
-    generated = _generate_commit_message_from_staged_diff(worktree_path)
+    generated = _generate_commit_message_from_staged_diff(
+        worktree_path,
+        api_key=api_key,
+        base_url=base_url,
+        model=model,
+    )
     if generated:
         return generated, "llm"
 
     return "chore: apply codex worker changes", "fallback"
 
 
-def _generate_commit_message_from_staged_diff(worktree_path: Path) -> str | None:
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+def _generate_commit_message_from_staged_diff(
+    worktree_path: Path,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    model: str | None = None,
+) -> str | None:
     if not api_key:
         return None
 
@@ -371,16 +381,16 @@ def _generate_commit_message_from_staged_diff(worktree_path: Path) -> str | None
     if not diff_text:
         return None
 
-    model = os.getenv("CODEX_SUPERVISOR_COMMIT_MESSAGE_MODEL", "gpt-5.4-mini").strip() or "gpt-5.4-mini"
+    commit_message_model = model or "gpt-5.4-mini"
     max_diff_chars = 12000
     truncated = diff_text[:max_diff_chars]
     if len(diff_text) > max_diff_chars:
         truncated += "\n...[truncated]"
 
-    client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL"))
+    client = OpenAI(api_key=api_key, base_url=base_url)
     try:
         resp = client.chat.completions.create(
-            model=model,
+            model=commit_message_model,
             messages=[
                 {
                     "role": "system",
@@ -618,30 +628,18 @@ def main() -> int:
     manager_models = [m for m in (config.manager.models or []) if m]
     judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
     manager_cfg = config.manager
-    resolve_base_url = getattr(manager_cfg, "resolve_base_url", None)
-    resolve_api_key = getattr(manager_cfg, "resolve_api_key", None)
     if args.base_url is not None:
         base_url = args.base_url
-    elif callable(resolve_base_url):
-        base_url = resolve_base_url(os.environ)
     else:
-        base_url = manager_cfg.base_url or os.getenv("OPENAI_BASE_URL")
+        base_url = manager_cfg.base_url
 
     if args.api_key is not None:
         api_key = args.api_key
-    elif callable(resolve_api_key):
-        api_key = resolve_api_key(os.environ)
     else:
         api_key = manager_cfg.api_key
-        if not api_key:
-            api_key_env = manager_cfg.api_key_env
-            if isinstance(api_key_env, str) and api_key_env:
-                api_key = os.getenv(api_key_env)
-        if not api_key:
-            api_key = os.getenv("OPENAI_API_KEY")
 
     if not api_key:
-        print("Missing API key. Provide manager.api_key / manager.api_key_env in config, or --api-key.")
+        print("Missing API key. Provide manager.api_key in config, or --api-key.")
         return 2
 
     client = OpenAI(api_key=api_key, base_url=base_url)
@@ -686,6 +684,9 @@ def main() -> int:
                     proxy_env=proxy_env,
                     clear_proxy_env=clear_proxy_env,
                     use_git_worktree=use_git_worktree,
+                    commit_message_api_key=api_key,
+                    commit_message_base_url=base_url,
+                    commit_message_model=config.manager.model or "gpt-5.4-mini",
                 )
                 print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
                 if codex_result["final_message"]:
