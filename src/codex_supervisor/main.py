@@ -178,6 +178,30 @@ def _read_multiline_prompt(seed: str | None = None) -> Optional[str]:
         lines.append(line)
 
 
+def _read_continuation_prompt(first_line: str) -> Optional[str]:
+    print("Continuation mode. End lines with '\\' to keep adding; finish with a line without '\\'.")
+    print("Command: /cancel")
+    lines = [first_line[:-1]]
+    while True:
+        try:
+            line = prompt_input("... ", profile="multiline")
+        except EOFError:
+            print()
+            return None
+        except KeyboardInterrupt:
+            print("\nCancelled continuation input.")
+            return None
+
+        if line.strip() == "/cancel":
+            return None
+        if line.endswith("\\"):
+            lines.append(line[:-1])
+            continue
+        lines.append(line)
+        text = "\n".join(lines).strip()
+        return text or None
+
+
 def _read_user_prompt(last_prompt: str | None) -> tuple[str, Optional[str]]:
     while True:
         try:
@@ -202,6 +226,7 @@ def _read_user_prompt(last_prompt: str | None) -> tuple[str, Optional[str]]:
             print("  /retry      Resend previous prompt")
             print("  /add TEXT   Append TEXT to previous prompt and submit")
             print("  /multiline  Enter multiline prompt editor")
+            print("  TEXT\\       Continue prompt on next lines (end with a non-\\ line)")
             print("  /edit       Open local editor (vim/nano/vi) to edit prompt")
             continue
         if user_input == "/retry":
@@ -232,6 +257,12 @@ def _read_user_prompt(last_prompt: str | None) -> tuple[str, Optional[str]]:
             return "submit", addition
         if lowered in {"/add", "add"}:
             print("Usage: /add TEXT")
+            continue
+
+        if user_input.endswith("\\"):
+            continued = _read_continuation_prompt(user_input)
+            if continued:
+                return "submit", continued
             continue
 
         return "submit", user_input
