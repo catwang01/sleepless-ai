@@ -45,7 +45,7 @@ Return JSON only:
 Rules:
 - done=true only when the goal is achieved with no meaningful next action.
 - if done=false, next_task must be concrete and actionable.
-- allow_merge=true only when it is safe and desired to merge worktree changes now.
+- allow_merge=true only when the task is completely finished and it is safe and desired to merge worktree changes now.
 - user_prompt is a concise natural-language message intended to be shown to the end user.
 - do not include markdown.
 """
