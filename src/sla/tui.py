@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Sequence
 
 from prompt_toolkit import prompt as _pt_prompt
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -15,7 +16,32 @@ class PromptProfile:
 
 
 _PROFILES: dict[str, PromptProfile] = {}
-_TUI_STYLE = Style.from_dict({"prompt": "ansicyan bold"})
+_TUI_STYLE = Style.from_dict(
+    {
+        "prompt": "ansicyan bold",
+        "statusline": "ansiblack bg:ansigreen bold",
+    }
+)
+_STATUSLINE_TEXT: str | None = None
+
+
+def set_prompt_statusline(text: str | None) -> None:
+    global _STATUSLINE_TEXT
+    if text is None:
+        _STATUSLINE_TEXT = None
+        return
+    normalized = text.strip()
+    _STATUSLINE_TEXT = normalized or None
+
+
+def clear_prompt_statusline() -> None:
+    set_prompt_statusline(None)
+
+
+def _build_bottom_toolbar() -> Sequence[tuple[str, str]] | None:
+    if not _STATUSLINE_TEXT:
+        return None
+    return [("class:statusline", f" {_STATUSLINE_TEXT} ")]
 
 
 def append_prompt_history(profile: str, entry: str) -> None:
@@ -45,5 +71,6 @@ def prompt_input(prompt_text: str, profile: str = "default") -> str:
         history=prompt_profile.history,
         auto_suggest=AutoSuggestFromHistory(),
         mouse_support=True,
+        bottom_toolbar=_build_bottom_toolbar,
         style=_TUI_STYLE,
     )
