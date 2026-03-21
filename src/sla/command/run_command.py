@@ -411,7 +411,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             "round_count": len(rounds),
             "codex_token_usage_total": token_usage_total,
         },
-        missing=latest_session_id is None,
     )
     session_payload_json = session_payload.model_dump(mode="json", exclude_none=True)
     session_payload_python = session_payload.model_dump(mode="python", exclude_none=True)
