@@ -40,6 +40,7 @@ def test_dispatch_payload_marks_missing_session_id() -> None:
 
     payload = json.loads(_dispatch_task_local(runtime, task="t", worker_id=1, timeout_seconds=3))
 
+    assert payload["role"] == "agent"
     assert payload["worker_id"] == 1
     assert payload["session_id"] is None
     assert payload["session_id_missing"] is True

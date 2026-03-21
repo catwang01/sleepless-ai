@@ -472,6 +472,15 @@ def prompt_next_task_after_done() -> str | None:
         return user_input
 
 
+def build_round_messages(task: str, codex_result: dict[str, Any], decision: dict[str, Any]) -> list[dict[str, Any]]:
+    codex_content = codex_result.get("final_message") or "\n".join(str(codex_result.get("stderr", "")).splitlines()[-20:])
+    return [
+        {"role": "user", "content": task},
+        {"role": "agent", "content": codex_content or "[empty]"},
+        {"role": "main agent", "content": json.dumps(decision, ensure_ascii=False)},
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Minimal codex->judge->codex loop.")
     parser.add_argument("--config", default="config.json", help="JSON/JSON5 config path.")
@@ -572,6 +581,7 @@ def main() -> int:
             "codex_final_message": codex_result["final_message"],
             "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
             "judge_decision": decision,
+            "messages": build_round_messages(current_task, codex_result, decision),
         }
         rounds.append(round_record)
 

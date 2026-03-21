@@ -75,4 +75,6 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert exit_code == 0
     assert dispatched_tasks == ["initial task", "follow-up task"]
     assert saved_payload["status"] == "done"
-
+    first_round = saved_payload["rounds"][0]
+    assert [m["role"] for m in first_round["messages"]] == ["user", "agent", "main agent"]
+    assert first_round["messages"][0]["content"] == "initial task"

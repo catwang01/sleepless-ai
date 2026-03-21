@@ -365,7 +365,7 @@ async def _run(args: argparse.Namespace) -> int:
 
     if task:
         response = await run_manager_turn(runtime, task)
-        print(response)
+        print(f"[main agent]\n{response}")
         return 0
 
     print("Interactive manager mode. Type '/help' for commands.")
@@ -386,7 +386,7 @@ async def _run(args: argparse.Namespace) -> int:
         last_prompt = user_input
         if turn_response is None:
             continue
-        print(turn_response)
+        print(f"[main agent]\n{turn_response}")
     return 0
 
 
