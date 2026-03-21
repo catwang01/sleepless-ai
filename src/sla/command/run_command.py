@@ -98,6 +98,43 @@ def _normalize_session_id(value: Any) -> str | None:
     return normalized or None
 
 
+def _build_session_messages(rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    session_messages: list[dict[str, Any]] = []
+    for round_record in rounds:
+        if not isinstance(round_record, dict):
+            continue
+        messages = round_record.get("messages")
+        if not isinstance(messages, list):
+            continue
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            content = message.get("content")
+            if not isinstance(role, str) or not role.strip():
+                continue
+            if not isinstance(content, str):
+                continue
+
+            timestamp: Any = message.get("timestamp")
+            if not isinstance(timestamp, str) or not timestamp.strip():
+                for fallback_key in ("created_at", "time"):
+                    fallback_value = message.get(fallback_key)
+                    if isinstance(fallback_value, str) and fallback_value.strip():
+                        timestamp = fallback_value
+                        break
+                    timestamp = None
+
+            payload = {
+                "role": role.strip(),
+                "content": content,
+            }
+            if isinstance(timestamp, str):
+                payload["timestamp"] = timestamp.strip()
+            session_messages.append(payload)
+    return session_messages
+
+
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
 
@@ -359,7 +396,15 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         rounds=rounds,
     )
 
-    session_payload = Session(id=latest_session_id, missing=latest_session_id is None)
+    session_payload = Session(
+        session_id=latest_session_id,
+        user_id=None,
+        messages=_build_session_messages(rounds),
+        created_at=created_at,
+        updated_at=created_at,
+        status=final_status,
+        missing=latest_session_id is None,
+    )
     session_payload_json = session_payload.model_dump(mode="json", exclude_none=True)
     session_payload_python = session_payload.model_dump(mode="python", exclude_none=True)
     conversation_payload = {
