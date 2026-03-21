@@ -27,6 +27,8 @@ class RunLoopDeps:
     build_round_messages: Any
     prompt_next_task_after_done: Any
     summarize_token_usage: Any
+    build_conversation_view: Any
+    render_web_conversation: Any
     resolve_conversation_log_path: Any
     write_conversation_log: Any
     serve_conversation_ui: Any
@@ -270,14 +272,27 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     finally:
         deps.clear_prompt_statusline()
 
+    created_at = datetime.now(timezone.utc).isoformat()
+    token_usage_total = deps.summarize_token_usage(rounds)
+    presentation_view = deps.build_conversation_view(
+        created_at=created_at,
+        repo_path=str(repo_path),
+        goal=goal,
+        status=final_status,
+        max_rounds=args.max_rounds,
+        codex_token_usage_total=token_usage_total,
+        rounds=rounds,
+    )
+
     conversation_payload = {
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": created_at,
         "repo_path": str(repo_path),
         "goal": goal,
         "status": final_status,
         "max_rounds": args.max_rounds,
-        "codex_token_usage_total": deps.summarize_token_usage(rounds),
+        "codex_token_usage_total": token_usage_total,
         "rounds": rounds,
+        "presentation": deps.render_web_conversation(presentation_view),
     }
     conversation_log_path = deps.resolve_conversation_log_path(path_text=args.conversation_log, rounds=rounds)
     deps.write_conversation_log(conversation_log_path, conversation_payload)

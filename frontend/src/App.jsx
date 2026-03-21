@@ -48,7 +48,8 @@ function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loopMode, setLoopMode] = useState('mainagent');
-  const rounds = useMemo(() => data?.rounds ?? [], [data]);
+  const presentation = useMemo(() => data?.presentation ?? null, [data]);
+  const rounds = useMemo(() => presentation?.rounds ?? data?.rounds ?? [], [data, presentation]);
 
   useEffect(() => {
     let canceled = false;
@@ -90,7 +91,10 @@ function App() {
   }, []);
 
   const loopLabel = loopMode === 'subagent' ? 'subagent loop' : 'mainagent loop';
-  const statusText = error ? error : data?.status ?? '-';
+  const repoPath = presentation?.repo_path ?? data?.repo_path ?? '-';
+  const createdAt = presentation?.created_at ?? data?.created_at;
+  const goal = presentation?.goal ?? data?.goal ?? '-';
+  const statusText = error ? error : presentation?.status ?? data?.status ?? '-';
 
   return (
     <div className="min-h-dvh bg-shell-bg text-slate-900">
@@ -102,11 +106,11 @@ function App() {
           <div className="mt-3 grid gap-2 sm:grid-cols-3">
             <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
               <span className="block text-xs uppercase tracking-wide text-slate-500">Repo</span>
-              {data?.repo_path ?? '-'}
+              {repoPath}
             </p>
             <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
               <span className="block text-xs uppercase tracking-wide text-slate-500">Created</span>
-              {formatDate(data?.created_at)}
+              {formatDate(createdAt)}
             </p>
             <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
               <span className="block text-xs uppercase tracking-wide text-slate-500">Status</span>
@@ -131,7 +135,7 @@ function App() {
         <section className="mb-3 rounded-xl border border-shell-line bg-shell-panel p-4 shadow-sm">
           <h2 className="mb-2 text-lg font-semibold">Goal</h2>
           <pre className="whitespace-pre-wrap break-words rounded-lg border border-shell-line bg-shell-pre p-2.5 text-sm leading-6">
-            {data?.goal ?? '-'}
+            {goal}
           </pre>
         </section>
 
