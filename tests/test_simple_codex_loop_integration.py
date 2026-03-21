@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import importlib.util
 import re
+import sys
 from pathlib import Path
 
 
@@ -155,3 +156,26 @@ def test_resolve_resume_session_id_from_conversation_log(tmp_path: Path) -> None
     session_id = module.resolve_resume_session_id(str(conversation_path))
 
     assert session_id == "sess_latest_789"
+
+
+def test_parse_args_defaults_legacy_options_to_run_subcommand() -> None:
+    module = _load_module()
+
+    args = module._parse_args(["--config", "dummy.json", "--max-rounds", "3"])
+
+    assert args.command == "run"
+    assert args.config == "dummy.json"
+    assert args.max_rounds == 3
+
+
+def test_main_init_creates_config_file(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    output_path = tmp_path / "config.local.json"
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "init", "--output", str(output_path)])
+
+    exit_code = module.main()
+
+    assert exit_code == 0
+    content = output_path.read_text(encoding="utf-8")
+    assert '"workers"' in content
+    assert '"manager"' in content
