@@ -777,6 +777,7 @@ def judge_next_step(
         )
         content = (resp.choices[0].message.content or "").strip()
     except Exception as exc:  # noqa: BLE001
+        print(f"[Judge] request failed: {type(exc).__name__}: {exc}")
         return {
             "done": False,
             "next_task": "Continue from previous result, fix any blocking errors, and report concrete progress.",
