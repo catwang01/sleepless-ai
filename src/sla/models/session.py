@@ -6,15 +6,27 @@ from typing import Any
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
-class SessionTurn(BaseModel):
-    """One user/assistant exchange in a session."""
+class SessionNestedDialogue(BaseModel):
+    """Nested dialogue item between main agent and subagent."""
 
     model_config = ConfigDict(extra="ignore")
 
-    user_message: str
-    ai_reply: str
+    role: str
+    content: str
     timestamp: datetime | None = Field(default=None)
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    system_state: dict[str, Any] = Field(default_factory=dict)
+
+
+class SessionEntry(BaseModel):
+    """One entry in the session dictionary."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    role: str
+    content: str
+    timestamp: datetime | None = Field(default=None)
+    system_state: dict[str, Any] = Field(default_factory=dict)
+    nested_dialogues: dict[str, SessionNestedDialogue] = Field(default_factory=dict)
 
 
 class Session(BaseModel):
@@ -24,7 +36,7 @@ class Session(BaseModel):
 
     session_id: str | None = Field(default=None, validation_alias=AliasChoices("session_id", "id"))
     user_id: str | None = Field(default=None)
-    turns: list[SessionTurn] = Field(default_factory=list)
+    entries: dict[str, SessionEntry] = Field(default_factory=dict)
     created_at: datetime | None = Field(default=None)
     updated_at: datetime | None = Field(default=None)
     status: str | None = Field(default=None)

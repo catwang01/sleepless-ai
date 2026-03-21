@@ -121,8 +121,9 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert saved_payload["presentation"]["sla_session_id"] == saved_payload["sla_session_id"]
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"
-    assert saved_payload["session"]["turns"][0]["user_message"] == "initial task"
-    assert saved_payload["session"]["turns"][0]["ai_reply"] == "ok"
+    assert saved_payload["session"]["entries"]["entry_1"]["content"] == "initial task"
+    assert saved_payload["session"]["entries"]["entry_3"]["content"] == "ok"
+    assert saved_payload["session"]["entries"]["entry_3"]["nested_dialogues"]["dialogue_1"]["role"] == "user"
     assert saved_payload["session"]["metadata"]["round_count"] == 2
 
 
@@ -190,7 +191,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11}
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"
-    assert saved_payload["session"]["turns"][0]["user_message"] == "retry task"
+    assert saved_payload["session"]["entries"]["entry_1"]["content"] == "retry task"
 
 
 def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Path) -> None:
