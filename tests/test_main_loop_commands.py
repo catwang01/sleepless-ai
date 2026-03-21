@@ -38,3 +38,12 @@ async def test_run_manager_turn_interruptible_supports_q(monkeypatch: pytest.Mon
 
     assert interrupted is True
     assert response is None
+
+
+def test_resolve_commit_message_model_prefers_models_when_model_missing() -> None:
+    selected = main_module._resolve_commit_message_model(
+        manager_model=None,
+        manager_models=["custom-model-a", "custom-model-b"],
+    )
+
+    assert selected == "custom-model-a"

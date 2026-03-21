@@ -106,6 +106,15 @@ def _build_worker_proxy_env(config: SupervisorConfig) -> tuple[dict[str, str], b
     return config.workers.proxy.to_env()
 
 
+def _resolve_commit_message_model(manager_model: str | None, manager_models: list[str] | None) -> str:
+    if isinstance(manager_model, str) and manager_model.strip():
+        return manager_model.strip()
+    for model in manager_models or []:
+        if isinstance(model, str) and model.strip():
+            return model.strip()
+    return "gpt-5.4-mini"
+
+
 def _open_editor(initial_text: str) -> Optional[str]:
     editor = shutil.which("vim") or shutil.which("nano") or shutil.which("vi")
     if not editor:
@@ -320,7 +329,7 @@ async def _run(args: argparse.Namespace) -> int:
         clear_proxy_env=clear_worker_proxy_env,
         commit_message_api_key=manager_api_key,
         commit_message_base_url=manager_base_url,
-        commit_message_model=config.manager.model or "gpt-5.4-mini",
+        commit_message_model=_resolve_commit_message_model(manager_model, manager_models),
     )
     runtime = ManagerRuntime(
         pool=pool,

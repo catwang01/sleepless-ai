@@ -16,6 +16,17 @@ def _load_module():
     return module
 
 
+def test_resolve_commit_message_model_prefers_models_when_model_missing() -> None:
+    module = _load_module()
+
+    selected = module._resolve_commit_message_model(
+        manager_model=None,
+        manager_models=["provider-a-model", "provider-b-model"],
+    )
+
+    assert selected == "provider-a-model"
+
+
 def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     prompts = iter(["initial task", "follow-up task", "exit"])

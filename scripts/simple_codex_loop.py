@@ -700,6 +700,15 @@ def build_round_messages(task: str, codex_result: dict[str, Any], decision: dict
     ]
 
 
+def _resolve_commit_message_model(manager_model: str | None, manager_models: list[str] | None) -> str:
+    if isinstance(manager_model, str) and manager_model.strip():
+        return manager_model.strip()
+    for model in manager_models or []:
+        if isinstance(model, str) and model.strip():
+            return model.strip()
+    return "gpt-5.4-mini"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Minimal codex->judge->codex loop.")
     parser.add_argument("--config", default="config.json", help="JSON/JSON5 config path.")
@@ -743,6 +752,7 @@ def main() -> int:
 
     manager_models = [m for m in (config.manager.models or []) if m]
     judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
+    commit_message_model = _resolve_commit_message_model(config.manager.model, manager_models)
     manager_cfg = config.manager
     if args.base_url is not None:
         base_url = args.base_url
@@ -811,7 +821,7 @@ def main() -> int:
                     timeout_seconds=args.codex_timeout_seconds,
                     commit_message_api_key=api_key,
                     commit_message_base_url=base_url,
-                    commit_message_model=config.manager.model or "gpt-5.4-mini",
+                    commit_message_model=commit_message_model,
                     resume_session_id=active_session_id,
                 )
                 if codex_result["session_id"]:
