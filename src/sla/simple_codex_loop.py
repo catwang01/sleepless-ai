@@ -696,8 +696,22 @@ def summarize_token_usage(rounds: list[dict[str, Any]]) -> dict[str, int]:
     return total if seen else {}
 
 
-def resolve_conversation_log_path(path_text: str, rounds: list[dict[str, Any]]) -> Path:
-    session_id = next((r["session_id"] for r in rounds if isinstance(r.get("session_id"), str) and r["session_id"]), None)
+def _resolve_session_id_from_rounds(rounds: list[dict[str, Any]]) -> str | None:
+    return next((r["session_id"] for r in rounds if isinstance(r.get("session_id"), str) and r["session_id"]), None)
+
+
+def resolve_conversation_log_path(
+    path_text: str,
+    rounds: list[dict[str, Any]],
+    session: dict[str, Any] | None = None,
+) -> Path:
+    session_id: str | None = None
+    if isinstance(session, dict):
+        session_value = session.get("id")
+        if isinstance(session_value, str) and session_value.strip():
+            session_id = session_value.strip()
+    if not session_id:
+        session_id = _resolve_session_id_from_rounds(rounds)
     timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M")
     filename = f"{timestamp}-{session_id or 'unknown-session'}.json"
     path = Path(path_text)
@@ -721,6 +735,12 @@ def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+
+    session_payload = payload.get("session")
+    if isinstance(session_payload, dict):
+        session_id = session_payload.get("id")
+        if isinstance(session_id, str) and session_id.strip():
+            return session_id.strip()
 
     rounds = payload.get("rounds")
     if not isinstance(rounds, list):
@@ -969,7 +989,7 @@ def _build_run_parser(name: str, *, with_resume_option: bool) -> argparse.Argume
         parser.add_argument(
             "--resume",
             default=None,
-            help="Resume codex session from session id, or from the latest session_id in a conversation JSON log path.",
+            help="Resume codex session from session id, or from the latest session id in a conversation JSON log path.",
         )
     parser.add_argument("--serve-ui", action="store_true", help="Serve a local UI to visualize the conversation log.")
     parser.add_argument("--ui-host", default="127.0.0.1", help="Host for UI server.")
@@ -1002,7 +1022,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     resume_parser.add_argument(
         "resume_target",
-        help="Session id, or path to a conversation JSON log that includes rounds[].session_id.",
+        help="Session id, or path to a conversation JSON log that includes session.id (or legacy rounds[].session_id).",
     )
     subparsers.add_parser("help", help="Show CLI help information.")
     return parser

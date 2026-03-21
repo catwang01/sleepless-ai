@@ -65,6 +65,18 @@ def _render_statusline(worktree_name: str, total_tokens: int) -> str:
     return f"[worktree: {worktree_name}] [tokens: {max(0, total_tokens)}]"
 
 
+def _resolve_latest_session_id(active_session_id: str | None, rounds: list[dict[str, Any]]) -> str | None:
+    if isinstance(active_session_id, str) and active_session_id.strip():
+        return active_session_id.strip()
+    for round_record in reversed(rounds):
+        if not isinstance(round_record, dict):
+            continue
+        session_id = round_record.get("session_id")
+        if isinstance(session_id, str) and session_id.strip():
+            return session_id.strip()
+    return None
+
+
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
 
@@ -107,7 +119,10 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     active_session_id = deps.resolve_resume_session_id(args.resume)
 
     if args.resume and not active_session_id:
-        print("Invalid --resume value. Provide a non-empty session id, or a conversation log with rounds[].session_id.")
+        print(
+            "Invalid --resume value. Provide a non-empty session id, or a conversation log with session.id "
+            "(or legacy rounds[].session_id)."
+        )
         return 2
 
     if active_session_id:
@@ -293,17 +308,26 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         rounds=rounds,
     )
 
+    latest_session_id = _resolve_latest_session_id(active_session_id, rounds)
     conversation_payload = {
         "created_at": created_at,
         "repo_path": str(repo_path),
         "goal": goal,
         "status": final_status,
         "max_rounds": args.max_rounds,
+        "session": {
+            "id": latest_session_id,
+            "missing": latest_session_id is None,
+        },
         "codex_token_usage_total": token_usage_total,
         "rounds": rounds,
         "presentation": deps.render_web_conversation(presentation_view),
     }
-    conversation_log_path = deps.resolve_conversation_log_path(path_text=args.conversation_log, rounds=rounds)
+    conversation_log_path = deps.resolve_conversation_log_path(
+        path_text=args.conversation_log,
+        rounds=rounds,
+        session=conversation_payload["session"],
+    )
     deps.write_conversation_log(conversation_log_path, conversation_payload)
     print(f"Conversation log written to: {conversation_log_path}")
     print(f"Conversation JSON endpoint (when UI is running): /api/conversation")
