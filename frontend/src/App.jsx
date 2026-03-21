@@ -24,9 +24,25 @@ function roundMessages(item) {
   ];
 }
 
+function normalizeRole(role) {
+  const value = (role || '').toLowerCase();
+  if (value === 'agent') return 'codex';
+  if (value === 'main agent') return 'mainagent';
+  return '';
+}
+
+function filterRoundMessagesByLoop(item, loopMode) {
+  const messages = roundMessages(item);
+  return messages.filter((msg) => {
+    const role = normalizeRole(msg.role);
+    return role === '' || role === loopMode;
+  });
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [loopMode, setLoopMode] = useState('codex');
   const rounds = useMemo(() => data?.rounds ?? [], [data]);
 
   useEffect(() => {
@@ -53,6 +69,19 @@ function App() {
     };
   }, []);
 
+  useEffect(() => {
+    function onKeyDown(event) {
+      if (event.key !== 'Control') return;
+      setLoopMode((prev) => (prev === 'codex' ? 'mainagent' : 'codex'));
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  const loopLabel = loopMode === 'codex' ? 'codex loop' : 'mainagent loop';
+
   return (
     <div className="page">
       <header className="top">
@@ -64,6 +93,7 @@ function App() {
                 data?.status ?? '-'
               }`}
         </p>
+        <p className="loop-indicator">Current: {loopLabel}. Press Ctrl to switch codex/mainagent loop.</p>
       </header>
 
       <main className="container">
@@ -79,7 +109,7 @@ function App() {
                 <StatusChip code={item.codex_returncode} />
               </div>
 
-              {roundMessages(item).map((msg, idx) => (
+              {filterRoundMessagesByLoop(item, loopMode).map((msg, idx) => (
                 <section key={`${item.round}-${idx}`}>
                   <h3>{msg.role}</h3>
                   <pre>{msg.content || '[empty]'}</pre>

@@ -46,6 +46,11 @@ body {
   font-size: 14px;
 }
 
+.loop-indicator {
+  margin-top: 6px;
+  font-weight: 600;
+}
+
 .container {
   max-width: 980px;
   margin: 20px auto;
