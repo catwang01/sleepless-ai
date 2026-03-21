@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import OutputBlock, { normalizeRole } from './components/OutputBlock';
 
 function formatDate(value) {
   if (!value) return '-';
@@ -9,7 +10,13 @@ function formatDate(value) {
 
 function StatusChip({ code }) {
   const ok = code === 0;
-  return <span className={`chip ${ok ? 'ok' : 'err'}`}>{ok ? 'codex ok' : `codex rc=${code}`}</span>;
+  return (
+    <span
+      className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${ok ? 'border-emerald-300 text-emerald-700' : 'border-rose-300 text-rose-700'}`}
+    >
+      {ok ? 'codex ok' : `codex rc=${code}`}
+    </span>
+  );
 }
 
 function roundMessages(item) {
@@ -22,14 +29,6 @@ function roundMessages(item) {
     { role: 'main agent', content: codexContent },
     { role: 'main agent', content: JSON.stringify(item.judge_decision ?? {}, null, 2) },
   ];
-}
-
-function normalizeRole(role) {
-  const value = (role || '').toLowerCase();
-  if (value === 'agent' || value === 'main agent' || value === 'mainagent') return 'mainagent';
-  if (value === 'subagent') return 'subagent';
-  if (value === 'user') return 'user';
-  return '';
 }
 
 function filterRoundMessagesByLoop(item, loopMode) {
@@ -94,59 +93,66 @@ function App() {
   const statusText = error ? error : data?.status ?? '-';
 
   return (
-    <div className="page">
-      <header className="top">
-        <div className="top-inner">
-          <div className="top-title-row">
-            <h1>Codex Loop Conversation Viewer</h1>
+    <div className="min-h-dvh bg-shell-bg text-slate-900">
+      <header className="sticky top-0 z-10 border-b border-shell-line/70 bg-shell-panel/95 px-4 py-3 backdrop-blur-sm">
+        <div className="mx-auto max-w-5xl">
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="text-xl font-semibold sm:text-2xl">Codex Loop Conversation Viewer</h1>
           </div>
-          <div className="meta-grid">
-            <p>
-              <span>Repo</span>
+          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+            <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
+              <span className="block text-xs uppercase tracking-wide text-slate-500">Repo</span>
               {data?.repo_path ?? '-'}
             </p>
-            <p>
-              <span>Created</span>
+            <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
+              <span className="block text-xs uppercase tracking-wide text-slate-500">Created</span>
               {formatDate(data?.created_at)}
             </p>
-            <p>
-              <span>Status</span>
+            <p className="rounded-lg border border-shell-line bg-shell-panel px-3 py-2 text-sm">
+              <span className="block text-xs uppercase tracking-wide text-slate-500">Status</span>
               {statusText}
             </p>
           </div>
-          <div className="toolbar">
-            <p className="loop-indicator">Current: {loopLabel}</p>
-            <button type="button" className="toggle-loop" onClick={toggleLoopMode}>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <p className="text-sm font-semibold text-slate-700">Current: {loopLabel}</p>
+            <button
+              type="button"
+              className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-amber-100"
+              onClick={toggleLoopMode}
+            >
               Switch Loop
             </button>
           </div>
-          <p className="hint">Press Ctrl to switch subagent/mainagent loop.</p>
+          <p className="mt-2 text-sm text-slate-500">Press Ctrl to switch subagent/mainagent loop.</p>
         </div>
       </header>
 
-      <main className="container">
-        <section className="card">
-          <h2>Goal</h2>
-          <pre>{data?.goal ?? '-'}</pre>
+      <main className="mx-auto max-w-5xl px-3 py-4 sm:px-4">
+        <section className="mb-3 rounded-xl border border-shell-line bg-shell-panel p-4 shadow-sm">
+          <h2 className="mb-2 text-lg font-semibold">Goal</h2>
+          <pre className="whitespace-pre-wrap break-words rounded-lg border border-shell-line bg-shell-pre p-2.5 text-sm leading-6">
+            {data?.goal ?? '-'}
+          </pre>
         </section>
 
         {rounds.map((item) => (
-          <article className="card" key={item.round}>
-            <div className="row">
-              <h2>Round {item.round}</h2>
+          <article
+            className="mb-3 rounded-xl border border-shell-line bg-shell-panel p-4 shadow-sm"
+            key={item.round}
+          >
+            <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+              <h2 className="text-lg font-semibold">Round {item.round}</h2>
               <StatusChip code={item.codex_returncode} />
             </div>
-
-            {filterRoundMessagesByLoop(item, loopMode).map((msg, idx) => (
-              <section className="message-block" key={`${item.round}-${idx}`}>
-                <h3>{msg.role}</h3>
-                <pre>{msg.content || '[empty]'}</pre>
-              </section>
-            ))}
+            <div className="grid gap-3">
+              {filterRoundMessagesByLoop(item, loopMode).map((msg, idx) => (
+                <OutputBlock message={msg} key={`${item.round}-${idx}`} />
+              ))}
+            </div>
           </article>
         ))}
 
-        <footer>Total rounds: {rounds.length}</footer>
+        <footer className="pt-2 text-center text-xs text-slate-500">Total rounds: {rounds.length}</footer>
       </main>
     </div>
   );
