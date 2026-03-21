@@ -32,21 +32,22 @@ def test_session_model_represents_complete_conversation() -> None:
     payload = {
         "session_id": "sess_001",
         "user_id": "user_001",
-        "messages": [
+        "turns": [
             {
-                "role": "user",
-                "content": "hello",
+                "user_message": "hello",
+                "ai_reply": "hi there",
                 "timestamp": "2026-03-21T00:00:00+00:00",
             },
             {
-                "role": "assistant",
-                "content": "hi there",
+                "user_message": "how are you?",
+                "ai_reply": "all good",
                 "timestamp": "2026-03-21T00:01:00+00:00",
             },
         ],
         "created_at": "2026-03-21T00:00:00+00:00",
         "updated_at": "2026-03-21T00:01:00+00:00",
         "status": "done",
+        "metadata": {"source": "unit-test"},
     }
 
     session = Session.model_validate(payload)
@@ -55,8 +56,9 @@ def test_session_model_represents_complete_conversation() -> None:
     assert dumped["session_id"] == "sess_001"
     assert dumped["user_id"] == "user_001"
     assert dumped["status"] == "done"
-    assert len(dumped["messages"]) == 2
-    assert dumped["messages"][0]["role"] == "user"
+    assert dumped["metadata"]["source"] == "unit-test"
+    assert len(dumped["turns"]) == 2
+    assert dumped["turns"][0]["user_message"] == "hello"
 
 
 def test_session_model_accepts_legacy_id_field() -> None:
