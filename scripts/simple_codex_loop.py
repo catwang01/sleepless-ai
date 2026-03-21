@@ -44,6 +44,14 @@ Rules:
 - if done=false, next_task must be concrete and actionable.
 - do not include markdown.
 """
+MAIN_AGENT_SYSTEM_PROMPT = """You are the main planning agent for a coding worker.
+Rewrite user intent into one concrete task instruction for the worker.
+Requirements:
+- keep the original intent and constraints;
+- make it directly actionable for coding execution;
+- if details are missing, include explicit assumptions to proceed;
+- output plain text only, no markdown fences.
+"""
 
 UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
@@ -773,6 +781,31 @@ def judge_next_step(
     return data
 
 
+def main_agent_prepare_task(
+    client: OpenAI,
+    manager_model: str,
+    user_task: str,
+    goal: str,
+) -> str:
+    payload = {
+        "goal": goal,
+        "user_task": user_task,
+    }
+    try:
+        resp = client.chat.completions.create(
+            model=manager_model,
+            messages=[
+                {"role": "system", "content": MAIN_AGENT_SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ],
+            temperature=0,
+        )
+        rewritten = (resp.choices[0].message.content or "").strip()
+        return rewritten or user_task
+    except Exception:
+        return user_task
+
+
 def write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -931,6 +964,7 @@ def _run_loop(args: argparse.Namespace) -> int:
         new_activity_summary=_new_activity_summary,
         format_activity_summary=_format_activity_summary,
         format_token_usage=format_token_usage,
+        main_agent_prepare_task=main_agent_prepare_task,
         judge_next_step=judge_next_step,
         build_round_messages=build_round_messages,
         prompt_next_task_after_done=prompt_next_task_after_done,
