@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from openai import OpenAI
+from pydantic import BaseModel, ConfigDict
+
+from sla.models.session import Session
 
 
-@dataclass(frozen=True)
-class RunLoopDeps:
+class RunLoopDeps(BaseModel):
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True, extra="forbid")
+
     load_supervisor_config: Any
     resolve_commit_message_model: Any
     resolve_resume_session_id: Any
@@ -309,16 +312,16 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     )
 
     latest_session_id = _resolve_latest_session_id(active_session_id, rounds)
+    session_payload = Session(id=latest_session_id, missing=latest_session_id is None)
+    session_payload_json = session_payload.model_dump(mode="json", exclude_none=True)
+    session_payload_python = session_payload.model_dump(mode="python", exclude_none=True)
     conversation_payload = {
         "created_at": created_at,
         "repo_path": str(repo_path),
         "goal": goal,
         "status": final_status,
         "max_rounds": args.max_rounds,
-        "session": {
-            "id": latest_session_id,
-            "missing": latest_session_id is None,
-        },
+        "session": session_payload_json,
         "codex_token_usage_total": token_usage_total,
         "rounds": rounds,
         "presentation": deps.render_web_conversation(presentation_view),
@@ -326,7 +329,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     conversation_log_path = deps.resolve_conversation_log_path(
         path_text=args.conversation_log,
         rounds=rounds,
-        session=conversation_payload["session"],
+        session=session_payload_python,
     )
     deps.write_conversation_log(conversation_log_path, conversation_payload)
     print(f"Conversation log written to: {conversation_log_path}")

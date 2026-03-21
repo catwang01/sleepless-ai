@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Sequence
 
+from pydantic import BaseModel, ConfigDict
 from prompt_toolkit import prompt as _pt_prompt
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.styles import Style
 
 
-@dataclass
-class PromptProfile:
+class PromptProfile(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
+
     name: str
     history: object
 
