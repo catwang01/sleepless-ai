@@ -19,14 +19,14 @@ function roundMessages(item) {
   const codexContent = item.codex_final_message || item.codex_stderr_tail || '[empty]';
   return [
     { role: 'user', content: item.task || '' },
-    { role: 'agent', content: codexContent },
+    { role: 'subagent', content: codexContent },
     { role: 'main agent', content: JSON.stringify(item.judge_decision ?? {}, null, 2) },
   ];
 }
 
 function normalizeRole(role) {
   const value = (role || '').toLowerCase();
-  if (value === 'agent') return 'codex';
+  if (value === 'agent' || value === 'subagent') return 'subagent';
   if (value === 'main agent') return 'mainagent';
   return '';
 }
@@ -42,7 +42,7 @@ function filterRoundMessagesByLoop(item, loopMode) {
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [loopMode, setLoopMode] = useState('codex');
+  const [loopMode, setLoopMode] = useState('subagent');
   const rounds = useMemo(() => data?.rounds ?? [], [data]);
 
   useEffect(() => {
@@ -72,7 +72,7 @@ function App() {
   useEffect(() => {
     function onKeyDown(event) {
       if (event.key !== 'Control') return;
-      setLoopMode((prev) => (prev === 'codex' ? 'mainagent' : 'codex'));
+      setLoopMode((prev) => (prev === 'subagent' ? 'mainagent' : 'subagent'));
     }
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -80,7 +80,7 @@ function App() {
     };
   }, []);
 
-  const loopLabel = loopMode === 'codex' ? 'codex loop' : 'mainagent loop';
+  const loopLabel = loopMode === 'subagent' ? 'subagent loop' : 'mainagent loop';
 
   return (
     <div className="page">
@@ -93,7 +93,7 @@ function App() {
                 data?.status ?? '-'
               }`}
         </p>
-        <p className="loop-indicator">Current: {loopLabel}. Press Ctrl to switch codex/mainagent loop.</p>
+        <p className="loop-indicator">Current: {loopLabel}. Press Ctrl to switch subagent/mainagent loop.</p>
       </header>
 
       <main className="container">
