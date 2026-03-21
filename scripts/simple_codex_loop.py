@@ -184,21 +184,17 @@ def run_codex_exec(
     )
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
     def _emit_stdout(line: str) -> None:
-        if not line:
+        message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stdout")
+        if not message:
             return
-        if line.endswith("\n"):
-            sys.stdout.write(line)
-        else:
-            sys.stdout.write(line + "\n")
+        sys.stdout.write(f"[codex] {message}\n")
         sys.stdout.flush()
 
     def _emit_stderr(line: str) -> None:
-        if not line:
+        message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stderr")
+        if not message:
             return
-        if line.endswith("\n"):
-            sys.stderr.write(line)
-        else:
-            sys.stderr.write(line + "\n")
+        sys.stderr.write(f"[codex] {message}\n")
         sys.stderr.flush()
 
     try:
