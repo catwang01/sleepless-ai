@@ -19,30 +19,22 @@ function roundMessages(item) {
   const codexContent = item.codex_final_message || item.codex_stderr_tail || '[empty]';
   return [
     { role: 'user', content: item.task || '' },
-    { role: 'subagent', content: codexContent },
+    { role: 'main agent', content: codexContent },
     { role: 'main agent', content: JSON.stringify(item.judge_decision ?? {}, null, 2) },
   ];
 }
 
 function normalizeRole(role) {
   const value = (role || '').toLowerCase();
-  if (value === 'agent' || value === 'subagent') return 'subagent';
+  if (value === 'agent' || value === 'subagent') return 'mainagent';
   if (value === 'main agent') return 'mainagent';
+  if (value === 'user') return 'user';
   return '';
-}
-
-function filterRoundMessagesByLoop(item, loopMode) {
-  const messages = roundMessages(item);
-  return messages.filter((msg) => {
-    const role = normalizeRole(msg.role);
-    return role === '' || role === loopMode;
-  });
 }
 
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [loopMode, setLoopMode] = useState('subagent');
   const rounds = useMemo(() => data?.rounds ?? [], [data]);
 
   useEffect(() => {
@@ -69,19 +61,6 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
-    function onKeyDown(event) {
-      if (event.key !== 'Control') return;
-      setLoopMode((prev) => (prev === 'subagent' ? 'mainagent' : 'subagent'));
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, []);
-
-  const loopLabel = loopMode === 'subagent' ? 'subagent loop' : 'mainagent loop';
-
   return (
     <div className="page">
       <header className="top">
@@ -93,7 +72,7 @@ function App() {
                 data?.status ?? '-'
               }`}
         </p>
-        <p className="loop-indicator">Current: {loopLabel}. Press Ctrl to switch subagent/mainagent loop.</p>
+        <p className="loop-indicator">Display roles: user, main agent</p>
       </header>
 
       <main className="container">
@@ -109,7 +88,7 @@ function App() {
                 <StatusChip code={item.codex_returncode} />
               </div>
 
-              {filterRoundMessagesByLoop(item, loopMode).map((msg, idx) => (
+              {roundMessages(item).filter((msg) => normalizeRole(msg.role) !== '').map((msg, idx) => (
                 <section key={`${item.round}-${idx}`}>
                   <h3>{msg.role}</h3>
                   <pre>{msg.content || '[empty]'}</pre>
