@@ -44,6 +44,7 @@ class CodexWorker:
         self.full_auto = full_auto
         self.skip_git_repo_check = skip_git_repo_check
         self.session_id: Optional[str] = None
+        self.spawned: bool = False
         self._lock = Lock()
 
     def run(self, prompt: str, timeout_seconds: int = 1800) -> WorkerRunResult:
@@ -63,6 +64,7 @@ class CodexWorker:
                 cmd += ["resume", self.session_id, prompt]
             else:
                 cmd.append(prompt)
+            self.spawned = True
 
             try:
                 proc = subprocess.run(
@@ -189,6 +191,7 @@ class CodexWorkerPool:
         return [
             {
                 "worker_id": w.worker_id,
+                "spawned": w.spawned,
                 "session_id": w.session_id,
                 "repo_path": str(w.repo_path),
             }

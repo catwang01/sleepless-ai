@@ -46,7 +46,7 @@ JSON structure:
     "model": "gpt-5.4-mini",
     "skip_git_repo_check": true,
     "full_auto": true,
-    "warmup": true,
+    "warmup": false,
     "warmup_prompt": "You are worker {worker_id} managed by a parent supervisor. Reply with exactly: READY-{worker_id}"
   },
   "manager": {
@@ -57,6 +57,7 @@ JSON structure:
     "model": "gpt-5.4",
     "models": ["gpt-5.4", "gpt-5.4-mini"],
     "model_strategy": "round_robin",
+    "api_style": "responses",
     "prompt": null
   },
   "task": "optional one-shot task"
@@ -73,6 +74,7 @@ Manager model routing:
 - `manager.models`: list of candidate models
 - `manager.model_strategy`: `round_robin` or `first`
 - If one model fails, supervisor automatically fails over to the next model.
+- `manager.api_style`: `responses` (default) or `chat_completions`
 
 Minimax / OpenAI-compatible setup:
 1. Put your key directly in config via `manager.api_key`, or use env mapping.
@@ -81,6 +83,7 @@ Minimax / OpenAI-compatible setup:
    - `manager.api_key_env`: `"MINIMAX_API_KEY"`
    - `manager.base_url`: your OpenAI-compatible endpoint (example: `https://api.minimax.chat/v1`)
    - `manager.models`: your Minimax model ids
+   - `manager.api_style`: `"chat_completions"` (recommended for Minimax)
 
 API key precedence:
 - `manager.api_key` (highest)
@@ -116,5 +119,6 @@ codex-supervisor --config config.example.json --manager-model gpt-5.4-mini --wor
 ## Notes
 
 - By default, commands include `--skip-git-repo-check` and `--full-auto`.
-- Warmup is enabled by default and sends a bootstrap prompt to each worker so each one has its own session.
+- Warmup is disabled by default. The manager enters the main loop first, then workers are spawned lazily on the first dispatched user task.
+- If you want eager startup sessions, set `workers.warmup: true`.
 - If Codex fails to return a session id in output, the worker will keep running but cannot guarantee sticky resume behavior across restarts.

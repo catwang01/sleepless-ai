@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
+from asyncio import to_thread
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from agents import Agent, Runner, function_tool
+from openai import OpenAI
 
 from .codex_cli import CodexWorkerPool
 
@@ -15,6 +18,7 @@ class ManagerRuntime:
     manager_instructions: Optional[str] = None
     manager_models: Optional[list[str]] = None
     model_strategy: str = "round_robin"
+    api_style: str = "responses"
     _model_cursor: int = 0
 
     def next_model(self) -> Optional[str]:
@@ -93,9 +97,175 @@ def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) ->
     )
 
 
+def _dispatch_task_local(runtime: ManagerRuntime, task: str, worker_id: int | None, timeout_seconds: int) -> str:
+    try:
+        result = runtime.pool.dispatch(task=task, worker_id=worker_id, timeout_seconds=timeout_seconds)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps(
+            {
+                "error": str(exc),
+                "worker_id": worker_id,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    payload: dict[str, Any] = {
+        "worker_id": result.worker_id,
+        "session_id": result.session_id,
+        "returncode": result.returncode,
+        "final_message": result.final_message,
+        "stderr_tail": result.stderr.splitlines()[-20:],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _broadcast_task_local(runtime: ManagerRuntime, task: str, timeout_seconds: int) -> str:
+    try:
+        results = runtime.pool.broadcast(task=task, timeout_seconds=timeout_seconds)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2)
+    payload = [
+        {
+            "worker_id": r.worker_id,
+            "session_id": r.session_id,
+            "returncode": r.returncode,
+            "final_message": r.final_message,
+            "stderr_tail": r.stderr.splitlines()[-20:],
+        }
+        for r in results
+    ]
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _worker_status_local(runtime: ManagerRuntime) -> str:
+    return json.dumps(runtime.pool.status(), ensure_ascii=False, indent=2)
+
+
+def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str, model: Optional[str]) -> str:
+    instructions = runtime.manager_instructions or (
+        "You manage a pool of Codex workers.\n"
+        "Always use tools for execution.\n"
+        "Before dispatching work, call worker_status when session mapping is relevant.\n"
+        "For normal tasks, use dispatch_task.\n"
+        "Use broadcast_task only when the user explicitly wants all workers to do the same thing.\n"
+        "Summarize worker outputs and surface command failures clearly."
+    )
+    client = OpenAI(
+        api_key=os.environ.get("OPENAI_API_KEY"),
+        base_url=os.environ.get("OPENAI_BASE_URL"),
+    )
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "worker_status",
+                "description": "Return all worker session statuses.",
+                "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "dispatch_task",
+                "description": "Send a task to one worker. If worker_id omitted, use round-robin.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "task": {"type": "string"},
+                        "worker_id": {"type": ["integer", "null"]},
+                        "timeout_seconds": {"type": "integer", "minimum": 1, "default": 1800},
+                    },
+                    "required": ["task"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "broadcast_task",
+                "description": "Send one task to all workers.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "task": {"type": "string"},
+                        "timeout_seconds": {"type": "integer", "minimum": 1, "default": 1800},
+                    },
+                    "required": ["task"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+    ]
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": instructions},
+        {"role": "user", "content": user_input},
+    ]
+    for _ in range(8):
+        resp = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            tools=tools,
+            tool_choice="auto",
+        )
+        msg = resp.choices[0].message
+        tool_calls = msg.tool_calls or []
+        if not tool_calls:
+            content = msg.content
+            if isinstance(content, str):
+                return content
+            return json.dumps({"result": content}, ensure_ascii=False)
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": msg.content or "",
+                "tool_calls": [tc.model_dump() for tc in tool_calls],
+            }
+        )
+
+        for tc in tool_calls:
+            name = tc.function.name
+            raw_args = tc.function.arguments or "{}"
+            try:
+                args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                args = {}
+
+            if name == "worker_status":
+                tool_result = _worker_status_local(runtime)
+            elif name == "dispatch_task":
+                tool_result = _dispatch_task_local(
+                    runtime,
+                    task=str(args.get("task", "")),
+                    worker_id=args.get("worker_id"),
+                    timeout_seconds=int(args.get("timeout_seconds", 1800)),
+                )
+            elif name == "broadcast_task":
+                tool_result = _broadcast_task_local(
+                    runtime,
+                    task=str(args.get("task", "")),
+                    timeout_seconds=int(args.get("timeout_seconds", 1800)),
+                )
+            else:
+                tool_result = json.dumps({"error": f"unknown tool: {name}"}, ensure_ascii=False)
+
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": tool_result,
+                }
+            )
+
+    return json.dumps({"error": "manager exceeded tool-call loop limit"}, ensure_ascii=False)
+
+
 async def run_manager_turn(runtime: ManagerRuntime, user_input: str) -> str:
     models = [m for m in (runtime.manager_models or []) if m]
     if not models:
+        if runtime.api_style == "chat_completions":
+            return await to_thread(_run_manager_turn_chat_completions, runtime, user_input, None)
         agent = build_manager_agent(runtime, model=None)
         result = await Runner.run(agent, user_input)
         return str(result.final_output)
@@ -110,6 +280,8 @@ async def run_manager_turn(runtime: ManagerRuntime, user_input: str) -> str:
             continue
         attempted.append(model)
         try:
+            if runtime.api_style == "chat_completions":
+                return await to_thread(_run_manager_turn_chat_completions, runtime, user_input, model)
             agent = build_manager_agent(runtime, model=model)
             result = await Runner.run(agent, user_input)
             return str(result.final_output)

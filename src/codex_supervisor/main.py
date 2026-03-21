@@ -42,6 +42,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Model selection strategy for manager.",
     )
     parser.add_argument(
+        "--manager-api-style",
+        choices=["responses", "chat_completions"],
+        default=None,
+        help="Manager inference API style.",
+    )
+    parser.add_argument(
         "--agents-file",
         type=Path,
         default=None,
@@ -147,7 +153,7 @@ async def _run(args: argparse.Namespace) -> int:
         config, "workers.skip_git_repo_check", True
     )
     full_auto = args.full_auto if args.full_auto is not None else _cfg(config, "workers.full_auto", True)
-    warmup = args.warmup if args.warmup is not None else _cfg(config, "workers.warmup", True)
+    warmup = args.warmup if args.warmup is not None else _cfg(config, "workers.warmup", False)
     warmup_prompt = args.warmup_prompt if args.warmup_prompt is not None else _cfg(
         config,
         "workers.warmup_prompt",
@@ -165,6 +171,15 @@ async def _run(args: argparse.Namespace) -> int:
         if args.manager_model_strategy is not None
         else _cfg(config, "manager.model_strategy", "round_robin")
     )
+    manager_api_style = args.manager_api_style if args.manager_api_style is not None else _cfg(
+        config, "manager.api_style", None
+    )
+    if manager_api_style is None:
+        base_url = os.environ.get("OPENAI_BASE_URL", "")
+        if "minimax" in base_url.lower():
+            manager_api_style = "chat_completions"
+        else:
+            manager_api_style = "responses"
     agents_file = args.agents_file if args.agents_file is not None else Path(_cfg(config, "manager.agents_file", "AGENTS.md"))
     file_prompt = _load_agents_prompt(agents_file)
     manager_prompt = args.manager_prompt
@@ -186,6 +201,7 @@ async def _run(args: argparse.Namespace) -> int:
         manager_instructions=manager_prompt,
         manager_models=manager_models,
         model_strategy=model_strategy,
+        api_style=manager_api_style,
     )
 
     if warmup:
