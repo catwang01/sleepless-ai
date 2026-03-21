@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -140,7 +141,30 @@ class CodexWorker:
         timeout: int,
         env: dict[str, str],
     ) -> tuple[int, str, str]:
-        return self._codex_service.run_exec_streaming(cmd=cmd, cwd=cwd, timeout=timeout, env=env)
+        return self._codex_service.run_exec_streaming(
+            cmd=cmd,
+            cwd=cwd,
+            timeout=timeout,
+            env=env,
+            on_stdout_line=self._emit_stream_stdout,
+            on_stderr_line=self._emit_stream_stderr,
+        )
+
+    def _emit_stream_stdout(self, line: str) -> None:
+        self._emit_stream_line(line=line, stream=sys.stdout)
+
+    def _emit_stream_stderr(self, line: str) -> None:
+        self._emit_stream_line(line=line, stream=sys.stderr)
+
+    def _emit_stream_line(self, *, line: str, stream: TextIO) -> None:
+        if not line:
+            return
+        prefix = f"[worker {self.worker_id}] "
+        if line.endswith("\n"):
+            stream.write(prefix + line)
+        else:
+            stream.write(prefix + line + "\n")
+        stream.flush()
 
     def _build_subprocess_env(self) -> dict[str, str]:
         return self._codex_service.build_subprocess_env(

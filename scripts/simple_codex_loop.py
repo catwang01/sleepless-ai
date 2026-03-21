@@ -185,13 +185,32 @@ def run_codex_exec(
     else:
         cmd.append(task)
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
+    def _emit_stdout(line: str) -> None:
+        if not line:
+            return
+        if line.endswith("\n"):
+            sys.stdout.write(line)
+        else:
+            sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
+    def _emit_stderr(line: str) -> None:
+        if not line:
+            return
+        if line.endswith("\n"):
+            sys.stderr.write(line)
+        else:
+            sys.stderr.write(line + "\n")
+        sys.stderr.flush()
 
     try:
-        proc = _CODEX_SERVICE.run_exec_once(
+        returncode, stdout, stderr = _CODEX_SERVICE.run_exec_streaming(
             cmd=cmd,
             cwd=run_repo_path,
             timeout=timeout_seconds,
             env=env,
+            on_stdout_line=_emit_stdout,
+            on_stderr_line=_emit_stderr,
         )
     finally:
         final_message = ""
@@ -199,14 +218,14 @@ def run_codex_exec(
             final_message = output_file.read_text(encoding="utf-8").strip()
             output_file.unlink(missing_ok=True)
 
-    combined_output = "\n".join([proc.stdout, proc.stderr, final_message])
+    combined_output = "\n".join([stdout, stderr, final_message])
     session_id = discover_session_id(combined_output)
     token_usage = discover_token_usage(combined_output)
 
     result = {
-        "returncode": proc.returncode,
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
+        "returncode": returncode,
+        "stdout": stdout,
+        "stderr": stderr,
         "final_message": final_message,
         "session_id": session_id,
         "session_id_missing": session_id is None,

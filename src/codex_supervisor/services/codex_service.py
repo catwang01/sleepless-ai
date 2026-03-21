@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 from threading import Thread
-from typing import Any, Optional, TextIO
+from typing import Any, Callable, Optional, TextIO
 
 
 UUID_RE = re.compile(
@@ -74,6 +74,8 @@ class CodexService:
         cwd: Path,
         timeout: int,
         env: dict[str, str],
+        on_stdout_line: Optional[Callable[[str], None]] = None,
+        on_stderr_line: Optional[Callable[[str], None]] = None,
     ) -> tuple[int, str, str]:
         proc = self._subprocess.Popen(
             cmd,
@@ -87,7 +89,11 @@ class CodexService:
         stdout_chunks: list[str] = []
         stderr_chunks: list[str] = []
 
-        def _drain(stream: Optional[TextIO], chunks: list[str]) -> None:
+        def _drain(
+            stream: Optional[TextIO],
+            chunks: list[str],
+            on_line: Optional[Callable[[str], None]],
+        ) -> None:
             if stream is None:
                 return
             while True:
@@ -95,9 +101,11 @@ class CodexService:
                 if line == "":
                     break
                 chunks.append(line)
+                if on_line is not None:
+                    on_line(line)
 
-        out_thread = Thread(target=_drain, args=(proc.stdout, stdout_chunks), daemon=True)
-        err_thread = Thread(target=_drain, args=(proc.stderr, stderr_chunks), daemon=True)
+        out_thread = Thread(target=_drain, args=(proc.stdout, stdout_chunks, on_stdout_line), daemon=True)
+        err_thread = Thread(target=_drain, args=(proc.stderr, stderr_chunks, on_stderr_line), daemon=True)
         out_thread.start()
         err_thread.start()
 
