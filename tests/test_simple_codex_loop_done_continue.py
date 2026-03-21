@@ -395,3 +395,35 @@ def test_main_merges_worktree_when_user_inputs_merge_command(monkeypatch, tmp_pa
     assert exit_code == 0
     assert len(merge_calls) == 1
     assert merge_calls[0]["worktree_session"]["branch"] == "codex-loop-1"
+
+
+def test_build_round_messages_appends_judge_user_prompt() -> None:
+    module = _load_module()
+
+    codex_result = {"final_message": "worker output", "stderr": ""}
+    decision = {
+        "done": False,
+        "next_task": "do next",
+        "reason": "continue",
+        "allow_merge": False,
+        "user_prompt": "Judge says continue with step 2.",
+    }
+
+    messages = module.build_round_messages("task 1", codex_result, decision)
+
+    assert messages[-1] == {"role": "judge", "content": "Judge says continue with step 2."}
+
+
+def test_judge_next_step_fallback_contains_user_prompt() -> None:
+    module = _load_module()
+
+    decision = module.judge_next_step(
+        client=object(),
+        judge_model="gpt-5.4-mini",
+        goal="goal",
+        last_task="task",
+        codex_result={"returncode": 1, "final_message": "", "stderr": "boom"},
+    )
+
+    assert isinstance(decision.get("user_prompt"), str)
+    assert decision["user_prompt"]

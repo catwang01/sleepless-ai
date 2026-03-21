@@ -223,6 +223,15 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         "codex_final_message": codex_result["final_message"],
                         "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
                         "judge_decision": decision,
+                        "judge_user_prompt": (
+                            decision.get("user_prompt")
+                            if isinstance(decision.get("user_prompt"), str)
+                            else (
+                                decision.get("prompt")
+                                if isinstance(decision.get("prompt"), str)
+                                else ""
+                            )
+                        ).strip(),
                         "messages": deps.build_round_messages(current_task, codex_result, decision),
                     }
                     rounds.append(round_record)

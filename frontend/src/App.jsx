@@ -20,15 +20,31 @@ function StatusChip({ code }) {
 }
 
 function roundMessages(item) {
+  const judgeUserPrompt = (
+    item?.judge_user_prompt
+    || item?.judge_decision?.user_prompt
+    || item?.judge_decision?.prompt
+    || ''
+  ).trim();
+
   if (Array.isArray(item.messages) && item.messages.length > 0) {
-    return item.messages;
+    const messages = [...item.messages];
+    if (judgeUserPrompt && !messages.some((msg) => (msg?.role || '').toLowerCase().trim() === 'judge')) {
+      messages.push({ role: 'judge', content: judgeUserPrompt });
+    }
+    return messages;
   }
+
   const codexContent = item.codex_final_message || item.codex_stderr_tail || '[empty]';
-  return [
+  const messages = [
     { role: 'user', content: item.task || '' },
     { role: 'main agent', content: codexContent },
     { role: 'main agent', content: JSON.stringify(item.judge_decision ?? {}, null, 2) },
   ];
+  if (judgeUserPrompt) {
+    messages.push({ role: 'judge', content: judgeUserPrompt });
+  }
+  return messages;
 }
 
 function filterRoundMessagesByLoop(item, loopMode) {
