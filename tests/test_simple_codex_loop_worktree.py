@@ -207,7 +207,7 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
 
 def test_run_codex_exec_reuses_existing_worktree_session_when_valid(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
-    existing_worktree = tmp_path / ".sla_worktrees" / "loop-existing"
+    existing_worktree = tmp_path / ".sla/worktrees" / "loop-existing"
     existing_worktree.mkdir(parents=True, exist_ok=True)
     calls: list[tuple[list[str], Path]] = []
 
@@ -257,7 +257,7 @@ def test_run_codex_exec_reuses_existing_worktree_session_when_valid(monkeypatch,
 
 def test_run_codex_exec_reinitializes_worktree_when_session_changed(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
-    existing_worktree = tmp_path / ".sla_worktrees" / "loop-existing"
+    existing_worktree = tmp_path / ".sla/worktrees" / "loop-existing"
     existing_worktree.mkdir(parents=True, exist_ok=True)
     state: dict[str, Path] = {}
 
@@ -312,7 +312,7 @@ def test_run_codex_exec_reinitializes_worktree_when_session_changed(monkeypatch,
 
 def test_merge_codex_worktree_merges_and_removes(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
-    worktree_path = tmp_path / ".sla_worktrees" / "loop-1"
+    worktree_path = tmp_path / ".sla/worktrees" / "loop-1"
     worktree_path.mkdir(parents=True, exist_ok=True)
 
     calls: list[tuple[list[str], Path]] = []
