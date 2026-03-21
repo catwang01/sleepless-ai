@@ -198,7 +198,7 @@ def run_codex_exec(
             base_repo_path=repo_path,
             worktree_path=Path(worktree_info["path"]),
             branch=worktree_info["branch"],
-            commit_message=f"chore: apply codex result for task '{task[:40]}'",
+            commit_message=None,
         )
         result["worktree"] = finalize_result
     return result
@@ -251,7 +251,7 @@ def _finalize_codex_worktree(
     base_repo_path: Path,
     worktree_path: Path,
     branch: str,
-    commit_message: str,
+    commit_message: str | None,
 ) -> dict[str, Any]:
     status = _git_cmd(["status", "--porcelain"], cwd=worktree_path)
     if status.returncode != 0:
@@ -276,7 +276,11 @@ def _finalize_codex_worktree(
                 "worktree_path": str(worktree_path),
             }
 
-        commit_result = _git_cmd(["commit", "-m", commit_message], cwd=worktree_path)
+        resolved_message, source = _resolve_commit_message(
+            worktree_path=worktree_path,
+            commit_message=commit_message,
+        )
+        commit_result = _git_cmd(["commit", "-m", resolved_message], cwd=worktree_path)
         if commit_result.returncode != 0:
             return {
                 "finalized": False,
@@ -285,6 +289,8 @@ def _finalize_codex_worktree(
                 "stderr": commit_result.stderr,
                 "branch": branch,
                 "worktree_path": str(worktree_path),
+                "commit_message": resolved_message,
+                "commit_message_source": source,
             }
 
         merge_result = _git_cmd(["merge", "--no-ff", "--no-edit", branch], cwd=base_repo_path)
@@ -313,7 +319,83 @@ def _finalize_codex_worktree(
         "committed": bool(status.stdout.strip()),
         "merged_branch": branch,
         "removed_worktree_path": str(worktree_path),
+        "commit_message": resolved_message if status.stdout.strip() else None,
+        "commit_message_source": source if status.stdout.strip() else None,
     }
+
+
+def _resolve_commit_message(worktree_path: Path, commit_message: str | None) -> tuple[str, str]:
+    if commit_message and commit_message.strip():
+        return commit_message.strip(), "user"
+
+    generated = _generate_commit_message_from_staged_diff(worktree_path)
+    if generated:
+        return generated, "llm"
+
+    return "chore: apply codex worker changes", "fallback"
+
+
+def _generate_commit_message_from_staged_diff(worktree_path: Path) -> str | None:
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    files_result = _git_cmd(["diff", "--cached", "--name-status"], cwd=worktree_path)
+    if files_result.returncode != 0:
+        return None
+    files = files_result.stdout.strip()
+    if not files:
+        return None
+
+    diff_result = _git_cmd(["diff", "--cached", "--unified=0", "--no-color"], cwd=worktree_path)
+    if diff_result.returncode != 0:
+        return None
+    diff_text = diff_result.stdout.strip()
+    if not diff_text:
+        return None
+
+    model = os.getenv("CODEX_SUPERVISOR_COMMIT_MESSAGE_MODEL", "gpt-5.4-mini").strip() or "gpt-5.4-mini"
+    max_diff_chars = 12000
+    truncated = diff_text[:max_diff_chars]
+    if len(diff_text) > max_diff_chars:
+        truncated += "\n...[truncated]"
+
+    client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL"))
+    try:
+        resp = client.chat.completions.create(
+            model=model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You generate git commit messages. "
+                        "Return exactly one concise subject line in imperative mood, "
+                        "prefer conventional commit format when clear. "
+                        "Do not include markdown, quotes, code fences, or explanations."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"Changed files:\n{files}\n\nStaged diff:\n{truncated}",
+                },
+            ],
+            temperature=0,
+        )
+    except Exception:  # noqa: BLE001 - best effort generation
+        return None
+
+    return _normalize_commit_message((resp.choices[0].message.content or "").strip())
+
+
+def _normalize_commit_message(raw: str) -> str | None:
+    for line in raw.splitlines():
+        msg = line.strip().strip("`").strip('"').strip("'")
+        if not msg:
+            continue
+        if len(msg) > 120:
+            msg = msg[:120].rstrip()
+        return msg
+    return None
 
 
 def discover_session_id(output: str) -> str | None:

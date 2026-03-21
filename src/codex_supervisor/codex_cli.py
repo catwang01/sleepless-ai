@@ -11,6 +11,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Optional
 
+from openai import OpenAI
+
 
 UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
@@ -172,7 +174,7 @@ class CodexWorker:
                     "stderr": add_result.stderr,
                 }
 
-            msg = commit_message or f"worker-{self.worker_id}: apply codex changes"
+            msg, commit_message_source = self._resolve_commit_message(commit_message=commit_message)
             commit_result = self._git_cmd(["commit", "-m", msg], cwd=self.worktree_path)
             if commit_result.returncode != 0:
                 return {
@@ -181,6 +183,8 @@ class CodexWorker:
                     "error": "git commit failed",
                     "returncode": commit_result.returncode,
                     "stderr": commit_result.stderr,
+                    "commit_message": msg,
+                    "commit_message_source": commit_message_source,
                 }
 
             merge_result = self._git_cmd(["merge", "--no-ff", "--no-edit", self.worktree_branch], cwd=self.base_repo_path)
@@ -220,7 +224,84 @@ class CodexWorker:
                 "merged_branch": merged_branch,
                 "removed_worktree_path": str(merged_worktree),
                 "repo_path": str(self.base_repo_path),
+                "commit_message": msg,
+                "commit_message_source": commit_message_source,
             }
+
+    def _resolve_commit_message(self, commit_message: Optional[str]) -> tuple[str, str]:
+        if commit_message and commit_message.strip():
+            return commit_message.strip(), "user"
+
+        generated = self._generate_commit_message_from_staged_diff()
+        if generated:
+            return generated, "llm"
+
+        return f"worker-{self.worker_id}: apply codex changes", "fallback"
+
+    def _generate_commit_message_from_staged_diff(self) -> Optional[str]:
+        if not self.worktree_path:
+            return None
+        api_key = os.getenv("OPENAI_API_KEY", "").strip()
+        if not api_key:
+            return None
+
+        files_result = self._git_cmd(["diff", "--cached", "--name-status"], cwd=self.worktree_path)
+        if files_result.returncode != 0:
+            return None
+        files = files_result.stdout.strip()
+        if not files:
+            return None
+
+        diff_result = self._git_cmd(["diff", "--cached", "--unified=0", "--no-color"], cwd=self.worktree_path)
+        if diff_result.returncode != 0:
+            return None
+        diff_text = diff_result.stdout.strip()
+        if not diff_text:
+            return None
+
+        model = os.getenv("CODEX_SUPERVISOR_COMMIT_MESSAGE_MODEL", "gpt-5.4-mini").strip() or "gpt-5.4-mini"
+        max_diff_chars = 12000
+        truncated = diff_text[:max_diff_chars]
+        if len(diff_text) > max_diff_chars:
+            truncated += "\n...[truncated]"
+
+        client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL"))
+        try:
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You generate git commit messages. "
+                            "Return exactly one concise subject line in imperative mood, "
+                            "prefer conventional commit format when clear. "
+                            "Do not include markdown, quotes, code fences, or explanations."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": f"Changed files:\n{files}\n\nStaged diff:\n{truncated}",
+                    },
+                ],
+                temperature=0,
+            )
+        except Exception:  # noqa: BLE001 - best effort generation, fallback handled by caller
+            return None
+
+        content = (resp.choices[0].message.content or "").strip()
+        return self._normalize_commit_message(content)
+
+    @staticmethod
+    def _normalize_commit_message(raw: str) -> Optional[str]:
+        for line in raw.splitlines():
+            msg = line.strip().strip("`").strip('"').strip("'")
+            if not msg:
+                continue
+            if len(msg) > 120:
+                msg = msg[:120].rstrip()
+            return msg
+        return None
 
     @staticmethod
     def _as_text(value: str | bytes | None) -> str:

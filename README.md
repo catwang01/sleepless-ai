@@ -138,6 +138,7 @@ codex-supervisor --config config.example.json --manager-model gpt-5.4-mini --wor
 - By default, commands include `--skip-git-repo-check` and `--full-auto`.
 - By default, if `repo_path` is a git repo, each worker creates an isolated git worktree before first spawn.
 - Manager can call `finalize_worker(worker_id, commit_message?)` to `git add/commit` in worktree and merge back to base repo.
+- If `finalize_worker` omits `commit_message`, the worker will try to generate one via LLM from staged diff (`OPENAI_API_KEY` required). You can override model via `CODEX_SUPERVISOR_COMMIT_MESSAGE_MODEL` (default `gpt-5.4-mini`).
 - Warmup is disabled by default. The manager enters the main loop first, then workers are spawned lazily on the first dispatched user task.
 - If you want eager startup sessions, set `workers.warmup: true`.
 - Worker tool output always includes `session_id` and `session_id_missing`. Treat `session_id_missing: true` as a worker failure signal.

@@ -102,8 +102,68 @@ def test_finalize_worker_commits_merges_and_cleans_up(monkeypatch, tmp_path: Pat
     result = worker.finalize_changes(commit_message="feat: worker done")
 
     assert result["finalized"] is True
+    assert result["commit_message"] == "feat: worker done"
+    assert result["commit_message_source"] == "user"
     assert worker.worktree_path is None
     assert worker.worktree_branch is None
     assert worker.repo_path == tmp_path.resolve()
     assert worker.session_id is None
     assert worker.spawned is False
+
+
+def test_finalize_worker_uses_llm_message_when_commit_message_missing(monkeypatch, tmp_path: Path) -> None:
+    state: dict[str, Path] = {}
+    commit_messages: list[str] = []
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        cwd_path = Path(cwd) if cwd is not None else tmp_path
+        if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="true\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:3] == ["git", "worktree", "add"]:
+            worktree_path = Path(cmd[5])
+            worktree_path.mkdir(parents=True, exist_ok=True)
+            state["worktree"] = worktree_path
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[0] == "fake-codex":
+            out_idx = cmd.index("-o")
+            output_file = Path(cmd[out_idx + 1])
+            output_file.write_text("done", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{SESSION_ID}\n", stderr="")
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=" M src/app.py\n", stderr="")
+        if cmd[:3] == ["git", "add", "-A"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "commit"]:
+            commit_messages.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0, stdout="[branch] commit", stderr="")
+        if cmd[:2] == ["git", "merge"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
+
+    monkeypatch.setattr(codex_cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        CodexWorker,
+        "_generate_commit_message_from_staged_diff",
+        lambda self: "feat: generate commit message from staged diff",  # noqa: ARG005
+    )
+
+    worker = CodexWorker(
+        worker_id=2,
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        full_auto=False,
+        skip_git_repo_check=False,
+        use_git_worktree=True,
+    )
+
+    worker.run("task one", timeout_seconds=10)
+    result = worker.finalize_changes()
+
+    assert result["finalized"] is True
+    assert result["commit_message_source"] == "llm"
+    assert result["commit_message"] == "feat: generate commit message from staged diff"
+    assert commit_messages == ["feat: generate commit message from staged diff"]
