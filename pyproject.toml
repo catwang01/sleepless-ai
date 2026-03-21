@@ -23,7 +23,7 @@ dev = [
 ]
 
 [project.scripts]
-codex-supervisor = "codex_supervisor.main:main"
+sla = "codex_supervisor.simple_codex_loop:sla"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

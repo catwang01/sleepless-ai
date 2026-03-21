@@ -19,15 +19,9 @@ from urllib.parse import urlparse
 
 from openai import OpenAI
 
-try:
-    from codex_supervisor.config import load_supervisor_config
-    from codex_supervisor.services import CodexService, GitService
-    from codex_supervisor.tui import append_prompt_history, prompt_input
-except ModuleNotFoundError:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from codex_supervisor.config import load_supervisor_config
-    from codex_supervisor.services import CodexService, GitService
-    from codex_supervisor.tui import append_prompt_history, prompt_input
+from codex_supervisor.config import load_supervisor_config
+from codex_supervisor.services import CodexService, GitService
+from codex_supervisor.tui import append_prompt_history, prompt_input
 
 
 JUDGE_SYSTEM_PROMPT = """You are a strict reviewer for a coding worker.
@@ -986,6 +980,10 @@ def main() -> int:
         )
 
     return exit_code
+
+
+def sla() -> int:
+    return main()
 
 
 if __name__ == "__main__":
