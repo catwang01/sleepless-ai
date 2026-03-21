@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def _load_module():
-    module_path = Path(__file__).resolve().parents[1] / "scripts" / "simple_codex_loop.py"
+    module_path = Path(__file__).resolve().parents[1] / "src" / "sla" / "simple_codex_loop.py"
     spec = importlib.util.spec_from_file_location("simple_codex_loop_module", module_path)
     assert spec is not None
     assert spec.loader is not None
@@ -58,6 +58,8 @@ def test_run_codex_exec_uses_worktree_without_auto_merge(monkeypatch, tmp_path: 
             return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
         if cmd[:3] == ["git", "worktree", "add"]:
             worktree_path = Path(cmd[5])
+            assert worktree_path.parent.parent == tmp_path / ".sla"
+            assert worktree_path.parent.name == "worktrees"
             worktree_path.mkdir(parents=True, exist_ok=True)
             state["worktree"] = worktree_path
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
@@ -207,7 +209,7 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
 
 def test_run_codex_exec_reuses_existing_worktree_session_when_valid(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
-    existing_worktree = tmp_path / ".sla_worktrees" / "loop-existing"
+    existing_worktree = tmp_path / ".sla/worktrees" / "loop-existing"
     existing_worktree.mkdir(parents=True, exist_ok=True)
     calls: list[tuple[list[str], Path]] = []
 
@@ -257,7 +259,7 @@ def test_run_codex_exec_reuses_existing_worktree_session_when_valid(monkeypatch,
 
 def test_run_codex_exec_reinitializes_worktree_when_session_changed(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
-    existing_worktree = tmp_path / ".sla_worktrees" / "loop-existing"
+    existing_worktree = tmp_path / ".sla/worktrees" / "loop-existing"
     existing_worktree.mkdir(parents=True, exist_ok=True)
     state: dict[str, Path] = {}
 
@@ -312,7 +314,7 @@ def test_run_codex_exec_reinitializes_worktree_when_session_changed(monkeypatch,
 
 def test_merge_codex_worktree_merges_and_removes(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
-    worktree_path = tmp_path / ".sla_worktrees" / "loop-1"
+    worktree_path = tmp_path / ".sla/worktrees" / "loop-1"
     worktree_path.mkdir(parents=True, exist_ok=True)
 
     calls: list[tuple[list[str], Path]] = []

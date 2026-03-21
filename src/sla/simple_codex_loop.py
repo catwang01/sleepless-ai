@@ -389,7 +389,7 @@ def _prepare_codex_worktree(repo_path: Path) -> dict[str, str]:
     ts = int(time.time() * 1000)
     source_branch = _current_branch(repo_path)
     branch = f"codex-loop-{ts}"
-    worktree_root = repo_path / ".sla_worktrees"
+    worktree_root = repo_path / ".sla" / "worktrees"
     worktree_root.mkdir(parents=True, exist_ok=True)
     worktree_path = worktree_root / f"loop-{ts}"
 

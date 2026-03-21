@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 
 def _load_module():
-    module_path = Path(__file__).resolve().parents[1] / "scripts" / "simple_codex_loop.py"
+    module_path = Path(__file__).resolve().parents[1] / "src" / "sla" / "simple_codex_loop.py"
     spec = importlib.util.spec_from_file_location("simple_codex_loop_module", module_path)
     assert spec is not None
     assert spec.loader is not None
@@ -315,7 +315,7 @@ def test_main_merges_worktree_when_judge_allows_merge(monkeypatch, tmp_path: Pat
             "session_id_missing": False,
             "token_usage": {},
             "command": ["codex", "exec"],
-            "worktree_session": {"path": str(tmp_path / ".sla_worktrees" / "loop-1"), "branch": "codex-loop-1"},
+            "worktree_session": {"path": str(tmp_path / ".sla/worktrees" / "loop-1"), "branch": "codex-loop-1"},
         },
     )
     monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
@@ -377,7 +377,7 @@ def test_main_merges_worktree_when_user_inputs_merge_command(monkeypatch, tmp_pa
             "session_id_missing": False,
             "token_usage": {},
             "command": ["codex", "exec"],
-            "worktree_session": {"path": str(tmp_path / ".sla_worktrees" / "loop-1"), "branch": "codex-loop-1"},
+            "worktree_session": {"path": str(tmp_path / ".sla/worktrees" / "loop-1"), "branch": "codex-loop-1"},
         },
     )
     monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
