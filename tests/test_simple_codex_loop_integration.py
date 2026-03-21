@@ -120,3 +120,17 @@ def test_discover_session_id_accepts_non_uuid_session_id_fields() -> None:
     session_id = module.discover_session_id(output)
 
     assert session_id == "sess_abc123"
+
+
+def test_discover_token_usage_picks_nested_usage_payload() -> None:
+    module = _load_module()
+    output = "\n".join(
+        [
+            '{"type":"event","usage":{"input_tokens":3,"output_tokens":4}}',
+            '{"type":"response.completed","response":{"usage":{"input_tokens":8,"output_tokens":13,"total_tokens":21}}}',
+        ]
+    )
+
+    usage = module.discover_token_usage(output)
+
+    assert usage == {"input_tokens": 8, "output_tokens": 13, "total_tokens": 21}

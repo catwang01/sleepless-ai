@@ -167,3 +167,38 @@ def test_finalize_worker_uses_llm_message_when_commit_message_missing(monkeypatc
     assert result["commit_message_source"] == "llm"
     assert result["commit_message"] == "feat: generate commit message from staged diff"
     assert commit_messages == ["feat: generate commit message from staged diff"]
+
+
+def test_worker_run_applies_proxy_env_when_spawning_codex(monkeypatch, tmp_path: Path) -> None:
+    seen_env: dict[str, str] = {}
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        if cmd[0] == "fake-codex":
+            assert env is not None
+            seen_env.update(env)
+            out_idx = cmd.index("-o")
+            output_file = Path(cmd[out_idx + 1])
+            output_file.write_text("done", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{SESSION_ID}\n", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(codex_cli.subprocess, "run", fake_run)
+    monkeypatch.setenv("HTTP_PROXY", "http://from-parent:8000")
+    monkeypatch.setenv("http_proxy", "http://from-parent:8000")
+
+    worker = CodexWorker(
+        worker_id=3,
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        full_auto=False,
+        skip_git_repo_check=False,
+        use_git_worktree=False,
+        proxy_env={"HTTP_PROXY": "http://from-config:7890", "http_proxy": "http://from-config:7890"},
+        clear_proxy_env=True,
+    )
+
+    result = worker.run("task proxy", timeout_seconds=10)
+
+    assert result.returncode == 0
+    assert seen_env["HTTP_PROXY"] == "http://from-config:7890"
+    assert seen_env["http_proxy"] == "http://from-config:7890"

@@ -8,9 +8,10 @@ from codex_supervisor.codex_cli import CodexWorker
 SESSION_ID = "123e4567-e89b-42d3-a456-426614174000"
 
 
-def _write_fake_codex(path: Path, *, emit_session: bool) -> Path:
+def _write_fake_codex(path: Path, *, emit_session: bool, emit_usage: bool = False) -> Path:
     script = path / "fake_codex.py"
     session_line = f'print("{SESSION_ID}")' if emit_session else ""
+    usage_line = 'print(\'{"usage":{"input_tokens":7,"output_tokens":11,"total_tokens":18}}\')' if emit_usage else ""
     script.write_text(
         "\n".join(
             [
@@ -29,6 +30,7 @@ def _write_fake_codex(path: Path, *, emit_session: bool) -> Path:
                 "else:",
                 "    prompt = payload[-1]",
                 f"{session_line}",
+                f"{usage_line}",
                 "output_file.write_text(f'FINAL::{prompt}', encoding='utf-8')",
             ]
         ),
@@ -77,3 +79,19 @@ def test_worker_marks_missing_session_id_when_not_found(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert result.session_id is None
     assert result.session_id_missing is True
+
+
+def test_worker_extracts_token_usage(tmp_path: Path) -> None:
+    fake_codex = _write_fake_codex(tmp_path, emit_session=True, emit_usage=True)
+    worker = CodexWorker(
+        worker_id=1,
+        repo_path=tmp_path,
+        codex_bin=str(fake_codex),
+        full_auto=False,
+        skip_git_repo_check=False,
+    )
+
+    result = worker.run("task", timeout_seconds=10)
+
+    assert result.returncode == 0
+    assert result.token_usage == {"input_tokens": 7, "output_tokens": 11, "total_tokens": 18}

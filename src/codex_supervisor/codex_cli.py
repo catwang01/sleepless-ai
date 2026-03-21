@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -16,6 +17,11 @@ from openai import OpenAI
 UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
 )
+TOKEN_USAGE_ALIASES = {
+    "input_tokens": ("input_tokens", "prompt_tokens", "inputTokenCount"),
+    "output_tokens": ("output_tokens", "completion_tokens", "outputTokenCount"),
+    "total_tokens": ("total_tokens", "totalTokenCount"),
+}
 
 
 @dataclass
@@ -29,6 +35,7 @@ class WorkerRunResult:
     final_message: str
     session_id: Optional[str]
     session_id_missing: bool
+    token_usage: Optional[dict[str, int]]
 
 
 class CodexWorker:
@@ -88,6 +95,7 @@ class CodexWorker:
             self.spawned = True
 
             try:
+                env = self._build_subprocess_env()
                 proc = subprocess.run(
                     cmd,
                     cwd=self.repo_path,
@@ -95,6 +103,7 @@ class CodexWorker:
                     capture_output=True,
                     text=True,
                     timeout=timeout_seconds,
+                    env=env,
                 )
                 returncode = proc.returncode
                 stdout = proc.stdout
@@ -113,6 +122,7 @@ class CodexWorker:
             discovered = self._discover_session_id(combined)
             if discovered:
                 self.session_id = discovered
+            token_usage = self._discover_token_usage(combined)
 
             return WorkerRunResult(
                 worker_id=self.worker_id,
@@ -124,7 +134,25 @@ class CodexWorker:
                 final_message=final_message,
                 session_id=self.session_id,
                 session_id_missing=self.session_id is None,
+                token_usage=token_usage,
             )
+
+    def _build_subprocess_env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        if self.clear_proxy_env:
+            for key in (
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+                "no_proxy",
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "NO_PROXY",
+            ):
+                env.pop(key, None)
+        env.update(self.proxy_env)
+        return env
 
     def finalize_changes(self, commit_message: Optional[str] = None) -> dict[str, object]:
         with self._lock:
@@ -323,6 +351,73 @@ class CodexWorker:
                 return uuid_match.group(0)
 
         return None
+
+    @staticmethod
+    def _int_like(value: object) -> Optional[int]:
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if cleaned.isdigit():
+                return int(cleaned)
+        return None
+
+    @classmethod
+    def _usage_from_payload(cls, payload: dict[str, object]) -> Optional[dict[str, int]]:
+        usage: dict[str, int] = {}
+        for normalized_key, aliases in TOKEN_USAGE_ALIASES.items():
+            for alias in aliases:
+                parsed = cls._int_like(payload.get(alias))
+                if parsed is not None:
+                    usage[normalized_key] = parsed
+                    break
+
+        if "total_tokens" not in usage and ("input_tokens" in usage or "output_tokens" in usage):
+            usage["total_tokens"] = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+        return usage or None
+
+    @classmethod
+    def _walk_json(cls, obj: object, max_depth: int = 5, depth: int = 0):
+        if depth > max_depth:
+            return
+        if isinstance(obj, dict):
+            yield obj
+            for value in obj.values():
+                yield from cls._walk_json(value, max_depth=max_depth, depth=depth + 1)
+        elif isinstance(obj, list):
+            for item in obj:
+                yield from cls._walk_json(item, max_depth=max_depth, depth=depth + 1)
+
+    @classmethod
+    def _discover_token_usage(cls, output: str) -> Optional[dict[str, int]]:
+        best: Optional[dict[str, int]] = None
+        best_score: tuple[int, int, int] = (0, 0, -1)
+        for raw_line in output.splitlines():
+            line = raw_line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            for candidate in cls._walk_json(payload):
+                if not isinstance(candidate, dict):
+                    continue
+                usage = cls._usage_from_payload(candidate)
+                if usage is None:
+                    continue
+                score = (
+                    1 if "total_tokens" in usage else 0,
+                    len(usage),
+                    usage.get("total_tokens", usage.get("input_tokens", 0) + usage.get("output_tokens", 0)),
+                )
+                if score >= best_score:
+                    best = usage
+                    best_score = score
+        return best
 
     def _ensure_worktree_ready(self) -> None:
         if self.worktree_path is not None:

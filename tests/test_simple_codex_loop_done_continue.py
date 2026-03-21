@@ -60,6 +60,7 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
             "final_message": "ok",
             "session_id": "sess_123",
             "session_id_missing": False,
+            "token_usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
             "command": ["codex", "exec"],
         }
 
@@ -78,6 +79,8 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     first_round = saved_payload["rounds"][0]
     assert [m["role"] for m in first_round["messages"]] == ["user", "subagent", "main agent"]
     assert first_round["messages"][0]["content"] == "initial task"
+    assert first_round["codex_token_usage"] == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+    assert saved_payload["codex_token_usage_total"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
 
 
 def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, tmp_path: Path) -> None:
@@ -123,6 +126,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
             "final_message": "ok",
             "session_id": "sess_123",
             "session_id_missing": False,
+            "token_usage": {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11},
             "command": ["codex", "exec"],
         }
 
@@ -139,3 +143,4 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     assert dispatched_tasks == ["initial task", "retry task"]
     assert history_entries == [("task", module.TASK_CANCELLED_HISTORY_ENTRY)]
     assert saved_payload["status"] == "done"
+    assert saved_payload["codex_token_usage_total"] == {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11}

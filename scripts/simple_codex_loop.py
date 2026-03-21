@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import re
 import subprocess
 import sys
@@ -52,6 +53,11 @@ UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
 )
 TASK_CANCELLED_HISTORY_ENTRY = "[system] 用户取消了输入"
+TOKEN_USAGE_ALIASES = {
+    "input_tokens": ("input_tokens", "prompt_tokens", "inputTokenCount"),
+    "output_tokens": ("output_tokens", "completion_tokens", "outputTokenCount"),
+    "total_tokens": ("total_tokens", "totalTokenCount"),
+}
 
 
 def prompt_task() -> str | None:
@@ -68,6 +74,7 @@ def prompt_task() -> str | None:
         if task:
             return task
         print("Empty task.")
+
 
 def resolve_ui_dist_dir(ui_dist_dir: Path | None = None) -> Path:
     if ui_dist_dir is not None:
@@ -170,6 +177,7 @@ def run_codex_exec(
     if codex_model:
         cmd += ["-m", codex_model]
     cmd.append(task)
+    env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
 
     try:
         proc = subprocess.run(
@@ -179,6 +187,7 @@ def run_codex_exec(
             capture_output=True,
             text=True,
             timeout=timeout_seconds,
+            env=env,
         )
     except subprocess.TimeoutExpired as exc:
         proc = subprocess.CompletedProcess(
@@ -195,6 +204,7 @@ def run_codex_exec(
 
     combined_output = "\n".join([proc.stdout, proc.stderr, final_message])
     session_id = discover_session_id(combined_output)
+    token_usage = discover_token_usage(combined_output)
 
     result = {
         "returncode": proc.returncode,
@@ -203,6 +213,7 @@ def run_codex_exec(
         "final_message": final_message,
         "session_id": session_id,
         "session_id_missing": session_id is None,
+        "token_usage": token_usage,
         "command": cmd,
     }
     if worktree_info is not None:
@@ -217,6 +228,24 @@ def run_codex_exec(
         )
         result["worktree"] = finalize_result
     return result
+
+
+def _build_codex_subprocess_env(proxy_env: dict[str, str], clear_proxy_env: bool) -> dict[str, str]:
+    env = dict(os.environ)
+    if clear_proxy_env:
+        for key in (
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "no_proxy",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+        ):
+            env.pop(key, None)
+    env.update(proxy_env)
+    return env
 
 
 def _git_cmd(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -466,6 +495,102 @@ def discover_session_id(output: str) -> str | None:
     return None
 
 
+def _int_like(value: Any) -> int | None:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned.isdigit():
+            return int(cleaned)
+    return None
+
+
+def _usage_from_payload(payload: dict[str, Any]) -> dict[str, int] | None:
+    usage: dict[str, int] = {}
+    for normalized_key, aliases in TOKEN_USAGE_ALIASES.items():
+        for alias in aliases:
+            parsed = _int_like(payload.get(alias))
+            if parsed is not None:
+                usage[normalized_key] = parsed
+                break
+
+    if "total_tokens" not in usage and ("input_tokens" in usage or "output_tokens" in usage):
+        usage["total_tokens"] = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+    return usage or None
+
+
+def _walk_json(obj: Any, max_depth: int = 5, depth: int = 0):
+    if depth > max_depth:
+        return
+    if isinstance(obj, dict):
+        yield obj
+        for value in obj.values():
+            yield from _walk_json(value, max_depth=max_depth, depth=depth + 1)
+    elif isinstance(obj, list):
+        for item in obj:
+            yield from _walk_json(item, max_depth=max_depth, depth=depth + 1)
+
+
+def discover_token_usage(output: str) -> dict[str, int] | None:
+    best: dict[str, int] | None = None
+    best_score: tuple[int, int, int] = (0, 0, -1)
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        for candidate in _walk_json(payload):
+            usage = _usage_from_payload(candidate)
+            if usage is None:
+                continue
+            score = (
+                1 if "total_tokens" in usage else 0,
+                len(usage),
+                usage.get("total_tokens", usage.get("input_tokens", 0) + usage.get("output_tokens", 0)),
+            )
+            if score >= best_score:
+                best = usage
+                best_score = score
+    return best
+
+
+def format_token_usage(usage: dict[str, int] | None) -> str:
+    if not usage:
+        return "unavailable"
+    parts: list[str] = []
+    if "input_tokens" in usage:
+        parts.append(f"in={usage['input_tokens']}")
+    if "output_tokens" in usage:
+        parts.append(f"out={usage['output_tokens']}")
+    if "total_tokens" in usage:
+        parts.append(f"total={usage['total_tokens']}")
+    return ", ".join(parts) if parts else "unavailable"
+
+
+def summarize_token_usage(rounds: list[dict[str, Any]]) -> dict[str, int]:
+    total: dict[str, int] = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+    }
+    seen = False
+    for round_record in rounds:
+        usage = round_record.get("codex_token_usage")
+        if not isinstance(usage, dict):
+            continue
+        for key in ("input_tokens", "output_tokens", "total_tokens"):
+            value = usage.get(key)
+            if isinstance(value, int):
+                total[key] += value
+                seen = True
+    return total if seen else {}
+
+
 def resolve_conversation_log_path(path_text: str, rounds: list[dict[str, Any]]) -> Path:
     session_id = next((r["session_id"] for r in rounds if isinstance(r.get("session_id"), str) and r["session_id"]), None)
     timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M")
@@ -704,6 +829,7 @@ def main() -> int:
                     print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
                 elif codex_result["stderr"]:
                     print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
+                print(f"[Round {i}] codex tokens: {format_token_usage(codex_result.get('token_usage'))}")
 
                 decision = judge_next_step(
                     client=client,
@@ -720,6 +846,7 @@ def main() -> int:
                     "codex_returncode": codex_result["returncode"],
                     "session_id": codex_result["session_id"],
                     "session_id_missing": codex_result["session_id_missing"],
+                    "codex_token_usage": codex_result.get("token_usage"),
                     "codex_final_message": codex_result["final_message"],
                     "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
                     "judge_decision": decision,
@@ -760,6 +887,7 @@ def main() -> int:
         "goal": goal,
         "status": final_status,
         "max_rounds": args.max_rounds,
+        "codex_token_usage_total": summarize_token_usage(rounds),
         "rounds": rounds,
     }
     conversation_log_path = resolve_conversation_log_path(path_text=args.conversation_log, rounds=rounds)

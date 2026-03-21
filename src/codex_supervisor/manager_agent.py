@@ -48,6 +48,7 @@ def _worker_result_payload(result: Any) -> dict[str, Any]:
         "session_id": result.session_id,
         "session_id_missing": result.session_id_missing,
         "returncode": result.returncode,
+        "token_usage": getattr(result, "token_usage", None),
         "final_message": result.final_message,
         "stderr_tail": result.stderr.splitlines()[-20:],
     }

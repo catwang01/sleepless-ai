@@ -170,3 +170,40 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
     assert result["worktree"]["commit_message_source"] == "llm"
     assert result["worktree"]["commit_message"] == "feat: summarize staged worktree changes"
     assert commit_messages == ["feat: summarize staged worktree changes"]
+
+
+def test_run_codex_exec_applies_proxy_env(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    seen_env: dict[str, str] = {}
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        if cmd[0] == "fake-codex":
+            assert env is not None
+            seen_env.update(env)
+            out_idx = cmd.index("-o")
+            output_file = Path(cmd[out_idx + 1])
+            output_file.write_text("done", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout="sess_123\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="false\n", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    monkeypatch.setenv("HTTPS_PROXY", "http://from-parent:8001")
+    monkeypatch.setenv("https_proxy", "http://from-parent:8001")
+
+    result = module.run_codex_exec(
+        task="ship feature",
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        codex_model=None,
+        skip_git_repo_check=False,
+        full_auto=False,
+        proxy_env={"HTTPS_PROXY": "http://from-config:7891", "https_proxy": "http://from-config:7891"},
+        clear_proxy_env=True,
+        use_git_worktree=False,
+    )
+
+    assert result["returncode"] == 0
+    assert seen_env["HTTPS_PROXY"] == "http://from-config:7891"
+    assert seen_env["https_proxy"] == "http://from-config:7891"
