@@ -78,3 +78,64 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     first_round = saved_payload["rounds"][0]
     assert [m["role"] for m in first_round["messages"]] == ["user", "agent", "main agent"]
     assert first_round["messages"][0]["content"] == "initial task"
+
+
+def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    prompts = iter(["initial task", "retry task", "exit"])
+    dispatched_tasks: list[str] = []
+    saved_payload: dict[str, object] = {}
+    history_entries: list[tuple[str, str]] = []
+    decisions = iter([{"done": True, "next_task": "", "reason": "done after retry"}])
+
+    proxy = SimpleNamespace(to_env=lambda: ({}, False))
+    cfg = SimpleNamespace(
+        workers=SimpleNamespace(
+            repo_path=str(tmp_path),
+            codex_bin="codex",
+            model=None,
+            skip_git_repo_check=False,
+            full_auto=False,
+            proxy=proxy,
+        ),
+        manager=SimpleNamespace(
+            models=[],
+            model="gpt-5.4-mini",
+            base_url=None,
+            api_key="test-key",
+            api_key_env=None,
+        ),
+    )
+
+    monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
+    monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
+    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(module, "append_prompt_history", lambda profile, entry: history_entries.append((profile, entry)))
+
+    def _fake_run_codex_exec(**kwargs):
+        dispatched_tasks.append(kwargs["task"])
+        if len(dispatched_tasks) == 1:
+            raise KeyboardInterrupt
+        return {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "final_message": "ok",
+            "session_id": "sess_123",
+            "session_id_missing": False,
+            "command": ["codex", "exec"],
+        }
+
+    monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
+    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
+    monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
+
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "--config", "dummy", "--max-rounds", "2"])
+
+    exit_code = module.main()
+
+    assert exit_code == 0
+    assert dispatched_tasks == ["initial task", "retry task"]
+    assert history_entries == [("task", module.TASK_CANCELLED_HISTORY_ENTRY)]
+    assert saved_payload["status"] == "done"

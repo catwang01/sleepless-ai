@@ -22,11 +22,11 @@ from openai import OpenAI
 
 try:
     from codex_supervisor.config import load_supervisor_config
-    from codex_supervisor.tui import prompt_input
+    from codex_supervisor.tui import append_prompt_history, prompt_input
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from codex_supervisor.config import load_supervisor_config
-    from codex_supervisor.tui import prompt_input
+    from codex_supervisor.tui import append_prompt_history, prompt_input
 
 
 JUDGE_SYSTEM_PROMPT = """You are a strict reviewer for a coding worker.
@@ -52,6 +52,23 @@ Rules:
 UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
 )
+TASK_CANCELLED_HISTORY_ENTRY = "[system] 用户取消了输入"
+
+
+def prompt_task() -> str | None:
+    while True:
+        try:
+            raw = prompt_input("task> ", profile="task")
+        except KeyboardInterrupt:
+            append_prompt_history("task", TASK_CANCELLED_HISTORY_ENTRY)
+            print("\nInput cancelled. Enter a new task, or Ctrl+D to exit.")
+            continue
+        except EOFError:
+            return None
+        task = raw.strip()
+        if task:
+            return task
+        print("Empty task.")
 
 def resolve_ui_dist_dir(ui_dist_dir: Path | None = None) -> Path:
     if ui_dist_dir is not None:
@@ -541,84 +558,107 @@ def main() -> int:
         if not api_key:
             api_key = os.getenv("OPENAI_API_KEY")
 
-    task = args.task or prompt_input("task> ", profile="task").strip()
-    if not task:
-        print("Empty task.")
-        return 2
-
     if not api_key:
         print("Missing API key. Provide manager.api_key / manager.api_key_env in config, or --api-key.")
         return 2
 
     client = OpenAI(api_key=api_key, base_url=base_url)
-    goal = task
-    current_task = task
+    next_task_seed = args.task.strip() if args.task else None
+    if args.task is not None and not next_task_seed:
+        print("Empty task.")
+        return 2
+
+    goal = ""
+    current_task = ""
     rounds: list[dict[str, Any]] = []
 
-    final_status = "max_rounds_reached"
+    final_status = "no_task"
     exit_code = 1
 
-    for i in range(1, args.max_rounds + 1):
-        print(f"\n[Round {i}] task: {current_task}")
-        codex_result = run_codex_exec(
-            task=current_task,
-            repo_path=repo_path,
-            codex_bin=codex_bin,
-            codex_model=codex_model,
-            skip_git_repo_check=skip_git_repo_check,
-            full_auto=full_auto,
-            proxy_env=proxy_env,
-            clear_proxy_env=clear_proxy_env,
-            use_git_worktree=use_git_worktree,
-        )
-        print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
-        if codex_result["final_message"]:
-            print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
-        elif codex_result["stderr"]:
-            print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
+    while True:
+        task = next_task_seed if next_task_seed is not None else prompt_task()
+        next_task_seed = None
+        if task is None:
+            if not rounds:
+                print("No task provided.")
+                return 2
+            final_status = "stopped_by_user"
+            exit_code = 0
+            break
 
-        decision = judge_next_step(
-            client=client,
-            judge_model=judge_model,
-            goal=goal,
-            last_task=current_task,
-            codex_result=codex_result,
-        )
-        print(f"[Round {i}] judge: {json.dumps(decision, ensure_ascii=False)}")
+        goal = task
+        current_task = task
+        final_status = "max_rounds_reached"
+        exit_code = 1
 
-        round_record = {
-            "round": i,
-            "task": current_task,
-            "codex_returncode": codex_result["returncode"],
-            "session_id": codex_result["session_id"],
-            "session_id_missing": codex_result["session_id_missing"],
-            "codex_final_message": codex_result["final_message"],
-            "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
-            "judge_decision": decision,
-            "messages": build_round_messages(current_task, codex_result, decision),
-        }
-        rounds.append(round_record)
+        try:
+            for i in range(1, args.max_rounds + 1):
+                print(f"\n[Round {i}] task: {current_task}")
+                codex_result = run_codex_exec(
+                    task=current_task,
+                    repo_path=repo_path,
+                    codex_bin=codex_bin,
+                    codex_model=codex_model,
+                    skip_git_repo_check=skip_git_repo_check,
+                    full_auto=full_auto,
+                    proxy_env=proxy_env,
+                    clear_proxy_env=clear_proxy_env,
+                    use_git_worktree=use_git_worktree,
+                )
+                print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
+                if codex_result["final_message"]:
+                    print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
+                elif codex_result["stderr"]:
+                    print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
 
-        if decision["done"]:
-            next_goal = prompt_next_task_after_done()
-            if next_goal is None:
-                final_status = "done"
-                exit_code = 0
-                break
-            goal = next_goal
-            current_task = next_goal
+                decision = judge_next_step(
+                    client=client,
+                    judge_model=judge_model,
+                    goal=goal,
+                    last_task=current_task,
+                    codex_result=codex_result,
+                )
+                print(f"[Round {i}] judge: {json.dumps(decision, ensure_ascii=False)}")
+
+                round_record = {
+                    "round": len(rounds) + 1,
+                    "task": current_task,
+                    "codex_returncode": codex_result["returncode"],
+                    "session_id": codex_result["session_id"],
+                    "session_id_missing": codex_result["session_id_missing"],
+                    "codex_final_message": codex_result["final_message"],
+                    "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
+                    "judge_decision": decision,
+                    "messages": build_round_messages(current_task, codex_result, decision),
+                }
+                rounds.append(round_record)
+
+                if decision["done"]:
+                    next_goal = prompt_next_task_after_done()
+                    if next_goal is None:
+                        final_status = "done"
+                        exit_code = 0
+                        break
+                    goal = next_goal
+                    current_task = next_goal
+                    continue
+
+                next_task = decision.get("next_task", "").strip()
+                if not next_task:
+                    print("\nStop: judge did not provide next_task.")
+                    final_status = "missing_next_task"
+                    exit_code = 1
+                    break
+                current_task = next_task
+        except KeyboardInterrupt:
+            append_prompt_history("task", TASK_CANCELLED_HISTORY_ENTRY)
+            print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
             continue
 
-        next_task = decision.get("next_task", "").strip()
-        if not next_task:
-            print("\nStop: judge did not provide next_task.")
-            final_status = "missing_next_task"
-            exit_code = 1
-            break
-        current_task = next_task
+        if final_status == "max_rounds_reached":
+            print("\nStop: reached max rounds.")
 
-    if final_status == "max_rounds_reached":
-        print("\nStop: reached max rounds.")
+        break
 
     conversation_payload = {
         "created_at": datetime.now(timezone.utc).isoformat(),
