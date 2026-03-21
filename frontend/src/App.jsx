@@ -69,10 +69,14 @@ function App() {
     };
   }, []);
 
+  function toggleLoopMode() {
+    setLoopMode((prev) => (prev === 'subagent' ? 'mainagent' : 'subagent'));
+  }
+
   useEffect(() => {
     function onKeyDown(event) {
       if (event.key !== 'Control') return;
-      setLoopMode((prev) => (prev === 'subagent' ? 'mainagent' : 'subagent'));
+      toggleLoopMode();
     }
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -81,19 +85,33 @@ function App() {
   }, []);
 
   const loopLabel = loopMode === 'subagent' ? 'subagent loop' : 'mainagent loop';
+  const statusText = error ? error : data?.status ?? '-';
 
   return (
     <div className="page">
       <header className="top">
         <h1>Codex Loop Conversation Viewer</h1>
-        <p>
-          {error
-            ? error
-            : `Repo: ${data?.repo_path ?? '-'} | Created: ${formatDate(data?.created_at)} | Status: ${
-                data?.status ?? '-'
-              }`}
-        </p>
-        <p className="loop-indicator">Current: {loopLabel}. Press Ctrl to switch subagent/mainagent loop.</p>
+        <div className="meta-grid">
+          <p>
+            <span>Repo</span>
+            {data?.repo_path ?? '-'}
+          </p>
+          <p>
+            <span>Created</span>
+            {formatDate(data?.created_at)}
+          </p>
+          <p>
+            <span>Status</span>
+            {statusText}
+          </p>
+        </div>
+        <div className="toolbar">
+          <p className="loop-indicator">Current: {loopLabel}</p>
+          <button type="button" className="toggle-loop" onClick={toggleLoopMode}>
+            Switch Loop
+          </button>
+        </div>
+        <p className="hint">Press Ctrl to switch subagent/mainagent loop.</p>
       </header>
 
       <main className="container">
@@ -103,20 +121,20 @@ function App() {
         </section>
 
         {rounds.map((item) => (
-            <article className="card" key={item.round}>
-              <div className="row">
-                <h2>Round {item.round}</h2>
-                <StatusChip code={item.codex_returncode} />
-              </div>
+          <article className="card" key={item.round}>
+            <div className="row">
+              <h2>Round {item.round}</h2>
+              <StatusChip code={item.codex_returncode} />
+            </div>
 
-              {filterRoundMessagesByLoop(item, loopMode).map((msg, idx) => (
-                <section key={`${item.round}-${idx}`}>
-                  <h3>{msg.role}</h3>
-                  <pre>{msg.content || '[empty]'}</pre>
-                </section>
-              ))}
-            </article>
-          ))}
+            {filterRoundMessagesByLoop(item, loopMode).map((msg, idx) => (
+              <section key={`${item.round}-${idx}`}>
+                <h3>{msg.role}</h3>
+                <pre>{msg.content || '[empty]'}</pre>
+              </section>
+            ))}
+          </article>
+        ))}
 
         <footer>Total rounds: {rounds.length}</footer>
       </main>
