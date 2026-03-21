@@ -67,7 +67,7 @@ class CodexWorker:
         self.source_branch: Optional[str] = None
         self._lock = Lock()
 
-    def run(self, prompt: str, timeout_seconds: int = 1800) -> WorkerRunResult:
+    def run(self, prompt: str, timeout_seconds: int = 300) -> WorkerRunResult:
         with self._lock:
             self._ensure_worktree_ready()
             with tempfile.NamedTemporaryFile(delete=False) as fh:
@@ -416,7 +416,7 @@ class CodexWorkerPool:
         self._cursor = 0
         self._pool_lock = Lock()
 
-    def warmup(self, prompt_template: str, timeout_seconds: int = 600) -> list[WorkerRunResult]:
+    def warmup(self, prompt_template: str, timeout_seconds: int = 300) -> list[WorkerRunResult]:
         results: list[WorkerRunResult] = []
         for worker in self._workers:
             prompt = prompt_template.format(worker_id=worker.worker_id)
@@ -427,7 +427,7 @@ class CodexWorkerPool:
         self,
         task: str,
         worker_id: Optional[int] = None,
-        timeout_seconds: int = 1800,
+        timeout_seconds: int = 300,
     ) -> WorkerRunResult:
         if worker_id is not None:
             if worker_id < 1 or worker_id > len(self._workers):
@@ -440,7 +440,7 @@ class CodexWorkerPool:
             self._cursor = (self._cursor + 1) % len(self._workers)
         return worker.run(prompt=task, timeout_seconds=timeout_seconds)
 
-    def broadcast(self, task: str, timeout_seconds: int = 1800) -> list[WorkerRunResult]:
+    def broadcast(self, task: str, timeout_seconds: int = 300) -> list[WorkerRunResult]:
         return [w.run(prompt=task, timeout_seconds=timeout_seconds) for w in self._workers]
 
     def status(self) -> list[dict]:

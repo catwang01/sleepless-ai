@@ -148,6 +148,7 @@ def run_codex_exec(
     proxy_env: dict[str, str],
     clear_proxy_env: bool,
     use_git_worktree: bool,
+    timeout_seconds: int = 300,
     commit_message_api_key: str | None = None,
     commit_message_base_url: str | None = None,
     commit_message_model: str | None = None,
@@ -177,6 +178,14 @@ def run_codex_exec(
             check=False,
             capture_output=True,
             text=True,
+            timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as exc:
+        proc = subprocess.CompletedProcess(
+            args=cmd,
+            returncode=124,
+            stdout=(exc.stdout if isinstance(exc.stdout, str) else ""),
+            stderr=((exc.stderr if isinstance(exc.stderr, str) else "") + f"\nTimed out after {timeout_seconds}s"),
         )
     finally:
         final_message = ""
@@ -599,6 +608,7 @@ def main() -> int:
     parser.add_argument("--codex-model", default=None, help="Optional codex model.")
     parser.add_argument("--judge-model", default=None, help="Judge model.")
     parser.add_argument("--max-rounds", type=int, default=8, help="Max loop rounds.")
+    parser.add_argument("--codex-timeout-seconds", type=int, default=300, help="Per codex call timeout in seconds.")
     parser.add_argument("--base-url", default=None, help="Optional OpenAI-compatible base URL.")
     parser.add_argument("--api-key", default=None, help="Optional API key override.")
     parser.add_argument(
@@ -684,6 +694,7 @@ def main() -> int:
                     proxy_env=proxy_env,
                     clear_proxy_env=clear_proxy_env,
                     use_git_worktree=use_git_worktree,
+                    timeout_seconds=args.codex_timeout_seconds,
                     commit_message_api_key=api_key,
                     commit_message_base_url=base_url,
                     commit_message_model=config.manager.model or "gpt-5.4-mini",

@@ -64,7 +64,7 @@ def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) ->
         return json.dumps(runtime.pool.status(), ensure_ascii=False, indent=2)
 
     @function_tool
-    def dispatch_task(task: str, worker_id: int | None = None, timeout_seconds: int = 1800) -> str:
+    def dispatch_task(task: str, worker_id: int | None = None, timeout_seconds: int = 300) -> str:
         """Send a task to one worker. If worker_id is omitted, use round-robin scheduling."""
         try:
             result = runtime.pool.dispatch(task=task, worker_id=worker_id, timeout_seconds=timeout_seconds)
@@ -81,7 +81,7 @@ def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) ->
         return json.dumps(payload, ensure_ascii=False, indent=2)
 
     @function_tool
-    def broadcast_task(task: str, timeout_seconds: int = 1800) -> str:
+    def broadcast_task(task: str, timeout_seconds: int = 300) -> str:
         """Send the same task to all workers and return aggregated results."""
         try:
             results = runtime.pool.broadcast(task=task, timeout_seconds=timeout_seconds)
@@ -204,7 +204,7 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
                     "properties": {
                         "task": {"type": "string"},
                         "worker_id": {"type": ["integer", "null"]},
-                        "timeout_seconds": {"type": "integer", "minimum": 1, "default": 1800},
+                        "timeout_seconds": {"type": "integer", "minimum": 1, "default": 300},
                     },
                     "required": ["task"],
                     "additionalProperties": False,
@@ -220,7 +220,7 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
                     "type": "object",
                     "properties": {
                         "task": {"type": "string"},
-                        "timeout_seconds": {"type": "integer", "minimum": 1, "default": 1800},
+                        "timeout_seconds": {"type": "integer", "minimum": 1, "default": 300},
                     },
                     "required": ["task"],
                     "additionalProperties": False,
@@ -296,13 +296,13 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
                     runtime,
                     task=str(args.get("task", "")),
                     worker_id=args.get("worker_id"),
-                    timeout_seconds=int(args.get("timeout_seconds", 1800)),
+                    timeout_seconds=int(args.get("timeout_seconds", 300)),
                 )
             elif name == "broadcast_task":
                 tool_result = _broadcast_task_local(
                     runtime,
                     task=str(args.get("task", "")),
-                    timeout_seconds=int(args.get("timeout_seconds", 1800)),
+                    timeout_seconds=int(args.get("timeout_seconds", 300)),
                 )
             elif name == "finalize_worker":
                 tool_result = _finalize_worker_local(
