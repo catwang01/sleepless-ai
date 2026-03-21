@@ -909,7 +909,7 @@ def prompt_next_task_after_done() -> str | None:
     print("Enter a new task to continue, or type 'exit' to stop.")
     while True:
         try:
-            raw = prompt_input("user> ", profile="manager")
+            raw = prompt_input("manager> ", profile="manager")
         except (EOFError, KeyboardInterrupt):
             return None
         user_input = raw.strip()

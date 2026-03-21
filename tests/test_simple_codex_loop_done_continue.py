@@ -27,6 +27,22 @@ def test_resolve_commit_message_model_prefers_models_when_model_missing() -> Non
     assert selected == "provider-a-model"
 
 
+def test_prompt_next_task_after_done_uses_manager_prompt(monkeypatch) -> None:
+    module = _load_module()
+    captured: list[tuple[str, str]] = []
+
+    def _fake_prompt_input(prompt_text: str, profile: str = "default") -> str:
+        captured.append((prompt_text, profile))
+        return "new task"
+
+    monkeypatch.setattr(module, "prompt_input", _fake_prompt_input)
+
+    value = module.prompt_next_task_after_done()
+
+    assert value == "new task"
+    assert captured == [("manager> ", "manager")]
+
+
 def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     prompts = iter(["initial task", "follow-up task", "exit"])
