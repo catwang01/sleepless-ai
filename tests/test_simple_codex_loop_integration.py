@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import importlib.util
+import logging
 import re
 import sys
 from pathlib import Path
@@ -252,6 +253,15 @@ def test_parse_args_defaults_legacy_options_to_run_subcommand() -> None:
     assert args.max_rounds == 3
 
 
+def test_parse_args_supports_verbose_flag_for_legacy_run_mode() -> None:
+    module = _load_module()
+
+    args = module._parse_args(["--verbose", "--config", "dummy.json"])
+
+    assert args.command == "run"
+    assert args.verbose is True
+
+
 def test_parse_args_defaults_to_help_without_args() -> None:
     module = _load_module()
 
@@ -314,3 +324,40 @@ def test_parse_args_defaults_config_to_dot_sla_path() -> None:
 
     assert args.command == "run"
     assert args.config == ".sla/config.json"
+
+
+def test_main_configures_warning_logging_by_default(monkeypatch) -> None:
+    module = _load_module()
+    captured: dict[str, object] = {}
+
+    def fake_basic_config(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(module.logging, "basicConfig", fake_basic_config)
+    monkeypatch.setattr(module, "_run_loop", lambda _args: 0)
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy.json"])
+
+    exit_code = module.main()
+
+    assert exit_code == 0
+    assert captured["level"] == logging.WARNING
+    assert "%(asctime)s" in str(captured["format"])
+    assert "%(levelname)s" in str(captured["format"])
+    assert "%(message)s" in str(captured["format"])
+
+
+def test_main_configures_debug_logging_when_verbose_enabled(monkeypatch) -> None:
+    module = _load_module()
+    captured: dict[str, object] = {}
+
+    def fake_basic_config(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(module.logging, "basicConfig", fake_basic_config)
+    monkeypatch.setattr(module, "_run_loop", lambda _args: 0)
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy.json", "--verbose"])
+
+    exit_code = module.main()
+
+    assert exit_code == 0
+    assert captured["level"] == logging.DEBUG
