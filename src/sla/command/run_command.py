@@ -11,6 +11,7 @@ from openai import OpenAI
 from pydantic import BaseModel, ConfigDict
 
 from sla.models.session import Session
+from sla.services import ModelHistoryManager
 
 
 class RunLoopDeps(BaseModel):
@@ -197,6 +198,8 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     session_round_count = 0
     statusline_total_tokens = 0
     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
+    main_agent_history = ModelHistoryManager(max_messages=30)
+    judge_history = ModelHistoryManager(max_messages=40)
 
     def _refresh_statusline() -> None:
         deps.set_prompt_statusline(
@@ -255,6 +258,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                 manager_model=manager_model,
                 user_task=task,
                 goal=goal,
+                history_manager=main_agent_history,
             )
             session_round_count = 0
             final_status = "max_rounds_reached"
@@ -311,6 +315,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         goal=goal,
                         last_task=current_task,
                         codex_result=codex_result,
+                        history_manager=judge_history,
                     )
                     print(f"[Round {round_number}] judge: {json.dumps(decision, ensure_ascii=False)}")
 
@@ -357,6 +362,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                                 manager_model=manager_model,
                                 user_task=next_goal,
                                 goal=goal,
+                                history_manager=main_agent_history,
                             )
                             print(f"[Main Agent] task for codex:\n{current_task}")
                             break

@@ -462,3 +462,96 @@ def test_judge_next_step_fallback_contains_user_prompt() -> None:
 
     assert isinstance(decision.get("user_prompt"), str)
     assert decision["user_prompt"]
+
+
+def test_main_agent_prepare_task_uses_model_history() -> None:
+    module = _load_module()
+    history = module.ModelHistoryManager(max_messages=4)
+    history.add_message(role="user", content="older-user")
+    history.add_message(role="assistant", content="older-assistant")
+    captured: dict[str, object] = {}
+
+    class _FakeClient:
+        class _Chat:
+            class _Completions:
+                @staticmethod
+                def create(**kwargs):
+                    captured.update(kwargs)
+                    return SimpleNamespace(
+                        choices=[SimpleNamespace(message=SimpleNamespace(content="rewritten task"))]
+                    )
+
+            completions = _Completions()
+
+        chat = _Chat()
+
+    result = module.main_agent_prepare_task(
+        client=_FakeClient(),
+        manager_model="gpt-5.4-mini",
+        user_task="raw task",
+        goal="goal",
+        history_manager=history,
+        history_limit=2,
+    )
+
+    assert result == "rewritten task"
+    sent_messages = captured["messages"]
+    assert isinstance(sent_messages, list)
+    assert sent_messages[0]["role"] == "system"
+    assert sent_messages[1:] == [
+        {"role": "user", "content": "older-user"},
+        {"role": "assistant", "content": "older-assistant"},
+        {"role": "user", "content": '{"goal": "goal", "user_task": "raw task"}'},
+    ]
+    assert history.get_recent(2) == [
+        {"role": "user", "content": '{"goal": "goal", "user_task": "raw task"}'},
+        {"role": "assistant", "content": "rewritten task"},
+    ]
+
+
+def test_judge_next_step_uses_model_history() -> None:
+    module = _load_module()
+    history = module.ModelHistoryManager(max_messages=4)
+    history.add_message(role="user", content="judge-user-1")
+    history.add_message(role="assistant", content="judge-assistant-1")
+    captured: dict[str, object] = {}
+
+    class _FakeClient:
+        class _Chat:
+            class _Completions:
+                @staticmethod
+                def create(**kwargs):
+                    captured.update(kwargs)
+                    return SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                message=SimpleNamespace(
+                                    content='{"done": true, "next_task": "", "reason": "ok", "allow_merge": false}'
+                                )
+                            )
+                        ]
+                    )
+
+            completions = _Completions()
+
+        chat = _Chat()
+
+    decision = module.judge_next_step(
+        client=_FakeClient(),
+        judge_model="gpt-5.4-mini",
+        goal="goal",
+        last_task="task",
+        codex_result={"returncode": 0, "final_message": "ok", "stderr": ""},
+        history_manager=history,
+        history_limit=2,
+    )
+
+    assert decision["done"] is True
+    sent_messages = captured["messages"]
+    assert isinstance(sent_messages, list)
+    assert sent_messages[0]["role"] == "system"
+    assert sent_messages[1]["content"] == "judge-user-1"
+    assert sent_messages[2]["content"] == "judge-assistant-1"
+    assert sent_messages[3]["role"] == "user"
+    assert '"goal": "goal"' in sent_messages[3]["content"]
+    assert history.get_recent(2)[1]["role"] == "assistant"
