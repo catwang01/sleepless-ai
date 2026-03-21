@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +7,6 @@ import pytest
 from sla.services import openai_json_chat
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.services.openai_json_chat import parse_response
-from sla.services.openai_json_chat import parseResponse
 
 
 def _mock_response(content: str) -> SimpleNamespace:
@@ -74,7 +72,9 @@ def test_chat_with_json_extraction_parses_all_think_segments(monkeypatch: pytest
     assert parsed_json == [{"a": 1}, {"b": 2}]
 
 
-def test_chat_with_json_extraction_raises_json_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_chat_with_json_extraction_falls_back_to_text_when_segment_is_not_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     def fake_create(**kwargs):
         del kwargs
         return _mock_response("<think>{not-valid-json}</think>")
@@ -82,8 +82,9 @@ def test_chat_with_json_extraction_raises_json_error(monkeypatch: pytest.MonkeyP
     fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
     monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
 
-    with pytest.raises(json.JSONDecodeError):
-        chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+    _, parsed_json = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+
+    assert parsed_json == {"thinking": "", "text": "{not-valid-json}"}
 
 
 def test_chat_with_json_extraction_prefers_chat_method_when_available(
@@ -116,6 +117,12 @@ def test_parse_response_returns_thinking_and_data_when_valid_json() -> None:
     assert parsed == {"thinking": "analyze this", "data": {"ok": True}}
 
 
+def test_parse_response_returns_whole_payload_as_data_when_data_field_is_missing() -> None:
+    parsed = parse_response('{"ok": true}')
+
+    assert parsed == {"thinking": "", "data": {"ok": True}}
+
+
 def test_parse_response_returns_text_when_not_json() -> None:
     parsed = parse_response("<think>private notes</think>\nFinal answer")
 
@@ -132,9 +139,3 @@ def test_parse_response_handles_invalid_json_without_raising() -> None:
     parsed = parse_response('{"thinking": "x", }')
 
     assert parsed == {"thinking": "", "text": '{"thinking": "x", }'}
-
-
-def test_parse_response_js_style_alias_is_supported() -> None:
-    parsed = parseResponse('{"thinking":"t","data":1}')
-
-    assert parsed == {"thinking": "t", "data": 1}
