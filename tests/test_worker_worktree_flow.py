@@ -207,6 +207,12 @@ def test_finalize_worker_uses_llm_message_when_commit_message_missing(monkeypatc
 def test_normalize_commit_message_rejects_placeholder_tokens() -> None:
     assert CodexWorker._normalize_commit_message("<think>\nfeat: add command router") == "feat: add command router"
     assert CodexWorker._normalize_commit_message("analysis") is None
+    assert (
+        CodexWorker._normalize_commit_message(
+            "<think>\nNeed review\n</think>\ncommit message: feat(router): split prompt command handlers"
+        )
+        == "feat(router): split prompt command handlers"
+    )
 
 
 def test_worker_run_applies_proxy_env_when_spawning_codex(monkeypatch, tmp_path: Path) -> None:
