@@ -23,14 +23,14 @@ from openai import OpenAI
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
 from sla.presentation import TuiConversationRenderer, WebConversationRenderer, build_conversation_view
-from sla.services import CodexService, GitService, ModelHistoryManager, chat_with_json_extraction
+from sla.services import CodexService, GitService, SessionManager, chat_with_json_extraction
 from sla.tui import append_prompt_history, clear_prompt_statusline, prompt_input, set_prompt_statusline
 
 
 JUDGE_SYSTEM_PROMPT = """You are a strict reviewer for a coding worker.
 You receive:
 1) the original goal
-2) the latest worker task
+2) the latest worker message
 3) the latest worker output
 
 Decide whether the worker should continue.
@@ -45,13 +45,13 @@ Return JSON only:
 
 Rules:
 - done=true only when the goal is achieved with no meaningful next action.
-- if done=false, next_task must be concrete and actionable.
-- allow_merge=true only when the task is completely finished and it is safe and desired to merge worktree changes now.
+- if done=false, next_message must be concrete and actionable.
+- allow_merge=true only when the message goal is completely finished and it is safe and desired to merge worktree changes now.
 - user_prompt is a concise natural-language message intended to be shown to the end user.
 - do not include markdown.
 """
 MAIN_AGENT_SYSTEM_PROMPT = """You are the main planning agent for a coding worker.
-Rewrite user intent into one concrete task instruction for the worker.
+Rewrite user intent into one concrete message instruction for the worker.
 Requirements:
 - keep the original intent and constraints;
 - make it directly actionable for coding execution;
@@ -821,8 +821,8 @@ def judge_next_step(
     goal: str,
     last_task: str,
     codex_result: dict[str, Any],
-    history_manager: ModelHistoryManager | None = None,
-    history_limit: int = 8,
+    session_manager: SessionManager | None = None,
+    session_limit: int = 8,
 ) -> dict[str, Any]:
     user_payload = {
         "goal": goal,
@@ -833,8 +833,8 @@ def judge_next_step(
     }
     user_content = json.dumps(user_payload, ensure_ascii=False)
     messages = [{"role": "system", "content": JUDGE_SYSTEM_PROMPT}]
-    if history_manager is not None:
-        messages.extend(history_manager.get_recent(history_limit))
+    if session_manager is not None:
+        messages.extend(session_manager.get_recent(session_limit))
     messages.append({"role": "user", "content": user_content})
     try:
         chat_result = chat_with_json_extraction(
@@ -897,8 +897,8 @@ def judge_next_step(
             data["user_prompt"] = "Task appears complete with no further meaningful action."
         else:
             data["user_prompt"] = f"Continue with next step: {data['next_task']}"
-    if history_manager is not None:
-        history_manager.add_messages(
+    if session_manager is not None:
+        session_manager.add_messages(
             [
                 {"role": "user", "content": user_content},
                 {"role": "assistant", "content": json.dumps(data, ensure_ascii=False)},
@@ -912,8 +912,8 @@ def main_agent_prepare_task(
     manager_model: str,
     user_task: str,
     goal: str,
-    history_manager: ModelHistoryManager | None = None,
-    history_limit: int = 8,
+    session_manager: SessionManager | None = None,
+    session_limit: int = 8,
 ) -> str:
     payload = {
         "goal": goal,
@@ -921,8 +921,8 @@ def main_agent_prepare_task(
     }
     user_content = json.dumps(payload, ensure_ascii=False)
     messages = [{"role": "system", "content": MAIN_AGENT_SYSTEM_PROMPT}]
-    if history_manager is not None:
-        messages.extend(history_manager.get_recent(history_limit))
+    if session_manager is not None:
+        messages.extend(session_manager.get_recent(session_limit))
     messages.append({"role": "user", "content": user_content})
     try:
         chat_result = chat_with_json_extraction(
@@ -947,8 +947,8 @@ def main_agent_prepare_task(
         if not rewritten:
             rewritten = raw_content
         result = rewritten or user_task
-        if history_manager is not None:
-            history_manager.add_messages(
+        if session_manager is not None:
+            session_manager.add_messages(
                 [
                     {"role": "user", "content": user_content},
                     {"role": "assistant", "content": result},
@@ -1062,10 +1062,10 @@ def prompt_next_task_after_done() -> str | None:
         return user_input
 
 
-def build_round_messages(task: str, codex_result: dict[str, Any], decision: dict[str, Any]) -> list[dict[str, Any]]:
+def build_round_messages(message: str, codex_result: dict[str, Any], decision: dict[str, Any]) -> list[dict[str, Any]]:
     codex_content = codex_result.get("final_message") or "\n".join(str(codex_result.get("stderr", "")).splitlines()[-20:])
     messages = [
-        {"role": "user", "content": task},
+        {"role": "user", "content": message},
         {"role": "main agent", "content": codex_content or "[empty]"},
         {"role": "main agent", "content": json.dumps(decision, ensure_ascii=False)},
     ]
@@ -1201,7 +1201,7 @@ def _run_loop(args: argparse.Namespace) -> int:
         new_activity_summary=_new_activity_summary,
         format_activity_summary=_format_activity_summary,
         format_token_usage=format_token_usage,
-        main_agent_prepare_task=main_agent_prepare_task,
+        main_agent_system_prompt=MAIN_AGENT_SYSTEM_PROMPT,
         judge_next_step=judge_next_step,
         build_round_messages=build_round_messages,
         prompt_next_task_after_done=prompt_next_task_after_done,

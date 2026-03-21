@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import copy
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+from typing import Any
+from uuid import uuid4
+
+from sla.models.session import Session
+
+
+def _default_write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+class SessionManager:
+    def __init__(
+        self,
+        *,
+        max_messages: int = 20,
+        session_id: str | None = None,
+        conversation_log_path: Path | None = None,
+        auto_flush: bool = False,
+        write_conversation_log: Callable[[Path, dict[str, Any]], None] | None = None,
+    ) -> None:
+        self._max_messages = max(1, int(max_messages))
+        self._messages: list[dict[str, str]] = []
+        self._session_id = session_id.strip() if isinstance(session_id, str) and session_id.strip() else str(uuid4())
+        self._conversation_log_path = conversation_log_path.resolve() if conversation_log_path is not None else None
+        self._auto_flush = bool(auto_flush)
+        self._write_conversation_log = write_conversation_log or _default_write_conversation_log
+        self._conversation_payload: dict[str, Any] | None = None
+        self._session_entries: dict[str, dict[str, Any]] = {}
+        self._entry_index = 1
+
+    @property
+    def conversation_log_path(self) -> Path | None:
+        return self._conversation_log_path
+
+    def set_conversation_log_path(self, path: Path | None) -> None:
+        self._conversation_log_path = path.resolve() if path is not None else None
+
+    @staticmethod
+    def normalize_session_id(value: Any) -> str | None:
+        if not isinstance(value, str):
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @staticmethod
+    def _now_iso() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+    def start_conversation(
+        self,
+        *,
+        repo_path: str,
+        goal: str,
+        status: str,
+        codex_session_id: str | None,
+        sla_session_id: str,
+        max_rounds: int,
+        created_at: str | None = None,
+    ) -> None:
+        created_value = created_at or self._now_iso()
+        session_payload = Session(
+            session_id=codex_session_id,
+            user_id=None,
+            entries=self._session_entries,
+            created_at=created_value,
+            updated_at=created_value,
+            status=status,
+            metadata={
+                "round_count": 0,
+                "codex_token_usage_total": {},
+            },
+        )
+        self._conversation_payload = {
+            "created_at": created_value,
+            "repo_path": repo_path,
+            "goal": goal,
+            "status": status,
+            "codex_session_id": codex_session_id,
+            "sla_session_id": sla_session_id,
+            "max_rounds": max_rounds,
+            "session": session_payload.model_dump(mode="json", exclude_none=True),
+            "codex_token_usage_total": {},
+            "rounds": [],
+            "presentation": {},
+        }
+        self._flush_if_needed()
+
+    def _next_entry_key(self) -> str:
+        key = f"entry_{self._entry_index}"
+        self._entry_index += 1
+        return key
+
+    def _append_round_entries(self, round_record: dict[str, Any]) -> None:
+        user_input = round_record.get("message") or round_record.get("task")
+        if not isinstance(user_input, str) or not user_input.strip():
+            return
+
+        subagent_output = round_record.get("codex_final_message")
+        if not isinstance(subagent_output, str) or not subagent_output.strip():
+            subagent_output = ""
+
+        judge_decision = round_record.get("judge_decision")
+        judge_user_prompt = round_record.get("judge_user_prompt")
+        final_response = ""
+        if isinstance(judge_user_prompt, str) and judge_user_prompt.strip():
+            final_response = judge_user_prompt.strip()
+        elif isinstance(judge_decision, dict):
+            final_response = json.dumps(judge_decision, ensure_ascii=False)
+
+        turn_timestamp: Any = None
+        messages = round_record.get("messages")
+        if isinstance(messages, list):
+            for message in messages:
+                if not isinstance(message, dict):
+                    continue
+                for time_key in ("timestamp", "created_at", "time"):
+                    value = message.get(time_key)
+                    if isinstance(value, str) and value.strip():
+                        turn_timestamp = value.strip()
+                        break
+                if turn_timestamp:
+                    break
+
+        common_state = {
+            "round": round_record.get("round"),
+            "session_id": round_record.get("session_id"),
+            "codex_returncode": round_record.get("codex_returncode"),
+            "session_id_missing": round_record.get("session_id_missing"),
+        }
+
+        self._session_entries[self._next_entry_key()] = {
+            "role": "user",
+            "content": user_input.strip(),
+            "timestamp": turn_timestamp,
+            "system_state": {
+                **common_state,
+                "phase": "user_input",
+            },
+        }
+        self._session_entries[self._next_entry_key()] = {
+            "role": "main_agent",
+            "content": user_input.strip(),
+            "timestamp": turn_timestamp,
+            "system_state": {
+                **common_state,
+                "phase": "main_agent_output",
+            },
+        }
+
+        nested_dialogues: dict[str, dict[str, Any]] = {}
+        if isinstance(messages, list):
+            nested_idx = 1
+            for message in messages:
+                if not isinstance(message, dict):
+                    continue
+                role = message.get("role")
+                content = message.get("content")
+                if not isinstance(role, str) or not isinstance(content, str):
+                    continue
+                nested_dialogues[f"dialogue_{nested_idx}"] = {
+                    "role": role,
+                    "content": content,
+                    "timestamp": message.get("timestamp"),
+                    "system_state": {
+                        "source": "round_messages",
+                    },
+                }
+                nested_idx += 1
+
+        self._session_entries[self._next_entry_key()] = {
+            "role": "subagent",
+            "content": subagent_output,
+            "timestamp": turn_timestamp,
+            "system_state": {
+                **common_state,
+                "phase": "subagent_message",
+                "stderr_tail": round_record.get("codex_stderr_tail"),
+            },
+            "nested_dialogues": nested_dialogues,
+        }
+        self._session_entries[self._next_entry_key()] = {
+            "role": "main_agent",
+            "content": final_response,
+            "timestamp": turn_timestamp,
+            "system_state": {
+                **common_state,
+                "phase": "main_agent_final_response",
+                "done": judge_decision.get("done") if isinstance(judge_decision, dict) else None,
+                "next_task": judge_decision.get("next_task") if isinstance(judge_decision, dict) else None,
+            },
+        }
+
+    def _refresh_session_payload(self, *, status: str, codex_session_id: str | None, codex_token_usage_total: dict[str, Any]) -> None:
+        if not isinstance(self._conversation_payload, dict):
+            return
+        created_at = self._conversation_payload.get("created_at")
+        if not isinstance(created_at, str) or not created_at.strip():
+            created_at = self._now_iso()
+            self._conversation_payload["created_at"] = created_at
+        session_payload = Session(
+            session_id=codex_session_id,
+            user_id=None,
+            entries=self._session_entries,
+            created_at=created_at,
+            updated_at=self._now_iso(),
+            status=status,
+            metadata={
+                "round_count": len(self._conversation_payload.get("rounds") or []),
+                "codex_token_usage_total": codex_token_usage_total,
+            },
+        )
+        self._conversation_payload["session"] = session_payload.model_dump(mode="json", exclude_none=True)
+
+    def record_round(
+        self,
+        round_record: dict[str, Any],
+        *,
+        goal: str,
+        status: str,
+        codex_session_id: str | None,
+        codex_token_usage_total: dict[str, Any],
+        presentation: dict[str, Any],
+    ) -> None:
+        if not isinstance(self._conversation_payload, dict):
+            return
+        self._conversation_payload["goal"] = goal
+        self._conversation_payload["status"] = status
+        self._conversation_payload["codex_session_id"] = codex_session_id
+        self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total
+        self._conversation_payload["presentation"] = presentation
+        rounds = self._conversation_payload.get("rounds")
+        if not isinstance(rounds, list):
+            rounds = []
+            self._conversation_payload["rounds"] = rounds
+        rounds.append(copy.deepcopy(round_record))
+        self._append_round_entries(round_record)
+        self._refresh_session_payload(
+            status=status,
+            codex_session_id=codex_session_id,
+            codex_token_usage_total=codex_token_usage_total,
+        )
+        self._flush_if_needed()
+
+    def get_rounds(self) -> list[dict[str, Any]]:
+        if not isinstance(self._conversation_payload, dict):
+            return []
+        rounds = self._conversation_payload.get("rounds")
+        if not isinstance(rounds, list):
+            return []
+        return copy.deepcopy(rounds)
+
+    def resolve_latest_session_id(self, active_session_id: str | None = None) -> str | None:
+        normalized_active = self.normalize_session_id(active_session_id)
+        if normalized_active:
+            return normalized_active
+        rounds = self.get_rounds()
+        for round_record in reversed(rounds):
+            if not isinstance(round_record, dict):
+                continue
+            session_id = self.normalize_session_id(round_record.get("session_id"))
+            if session_id:
+                return session_id
+        return None
+
+    def sync_conversation_log_path(
+        self,
+        *,
+        path_text: str,
+        resolve_conversation_log_path: Callable[[str, list[dict[str, Any]], dict[str, Any] | None], Path],
+        session_id: str | None,
+    ) -> Path:
+        resolved_session_id = self.normalize_session_id(session_id)
+        session_payload = {"session_id": resolved_session_id} if resolved_session_id else None
+        resolved_path = resolve_conversation_log_path(
+            path_text=path_text,
+            rounds=self.get_rounds(),
+            session=session_payload,
+        )
+        self.set_conversation_log_path(resolved_path)
+        return resolved_path
+
+    def update_conversation(
+        self,
+        *,
+        goal: str,
+        status: str,
+        codex_session_id: str | None,
+        codex_token_usage_total: dict[str, Any],
+        presentation: dict[str, Any],
+    ) -> None:
+        if not isinstance(self._conversation_payload, dict):
+            return
+        self._conversation_payload["goal"] = goal
+        self._conversation_payload["status"] = status
+        self._conversation_payload["codex_session_id"] = codex_session_id
+        self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total
+        self._conversation_payload["presentation"] = presentation
+        self._refresh_session_payload(
+            status=status,
+            codex_session_id=codex_session_id,
+            codex_token_usage_total=codex_token_usage_total,
+        )
+        self._flush_if_needed()
+
+    def get_conversation_payload(self) -> dict[str, Any]:
+        if not isinstance(self._conversation_payload, dict):
+            return {}
+        return copy.deepcopy(self._conversation_payload)
+
+    def _flush_if_needed(self) -> None:
+        if not self._auto_flush:
+            return
+        self.flush()
+
+    def flush(self) -> None:
+        if self._conversation_log_path is None or not isinstance(self._conversation_payload, dict):
+            return
+        self._write_conversation_log(self._conversation_log_path, self.get_conversation_payload())
+
+    @property
+    def session_id(self) -> str:
+        return self._session_id
+
+    @property
+    def max_messages(self) -> int:
+        return self._max_messages
+
+    def configure(self, *, max_messages: int) -> None:
+        self._max_messages = max(1, int(max_messages))
+        self._trim()
+
+    def add_message(self, *, role: str, content: str) -> None:
+        normalized_role = (role or "").strip()
+        normalized_content = (content or "").strip()
+        if not normalized_role or not normalized_content:
+            return
+        self._messages.append({"role": normalized_role, "content": normalized_content})
+        self._trim()
+
+    def add_messages(self, messages: list[dict[str, Any]]) -> None:
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            content = message.get("content")
+            if isinstance(role, str) and isinstance(content, str):
+                self.add_message(role=role, content=content)
+
+    def get_recent(self, count: int | None = None) -> list[dict[str, str]]:
+        if count is None:
+            subset = self._messages
+        else:
+            limit = max(0, int(count))
+            subset = self._messages[-limit:] if limit else []
+        return [dict(item) for item in subset]
+
+    def clear(self) -> None:
+        self._messages.clear()
+
+    def _trim(self) -> None:
+        if len(self._messages) > self._max_messages:
+            self._messages = self._messages[-self._max_messages :]

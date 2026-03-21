@@ -255,6 +255,8 @@ def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Pat
 
 def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
+    from sla.command import run_command as run_command_module
+
     prompts = iter(["original user task", "exit"])
     dispatched_tasks: list[str] = []
     decisions = iter([{"done": True, "next_task": "", "reason": "done"}])
@@ -281,7 +283,11 @@ def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
     monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
-    monkeypatch.setattr(module, "main_agent_prepare_task", lambda **kwargs: f"MAIN::{kwargs['user_task']}")
+    monkeypatch.setattr(
+        run_command_module.MainAgentLoop,
+        "explain_user_message",
+        lambda self, *, user_message, goal=None: f"MAIN::{user_message}",
+    )
 
     def _fake_run_codex_exec(**kwargs):
         dispatched_tasks.append(kwargs["task"])
@@ -466,7 +472,7 @@ def test_judge_next_step_fallback_contains_user_prompt() -> None:
 
 def test_main_agent_prepare_task_uses_model_history() -> None:
     module = _load_module()
-    history = module.ModelHistoryManager(max_messages=4)
+    history = module.SessionManager(max_messages=4)
     history.add_message(role="user", content="older-user")
     history.add_message(role="assistant", content="older-assistant")
     captured: dict[str, object] = {}
@@ -490,8 +496,8 @@ def test_main_agent_prepare_task_uses_model_history() -> None:
         manager_model="gpt-5.4-mini",
         user_task="raw task",
         goal="goal",
-        history_manager=history,
-        history_limit=2,
+        session_manager=history,
+        session_limit=2,
     )
 
     assert result == "rewritten task"
@@ -511,7 +517,7 @@ def test_main_agent_prepare_task_uses_model_history() -> None:
 
 def test_judge_next_step_uses_model_history() -> None:
     module = _load_module()
-    history = module.ModelHistoryManager(max_messages=4)
+    history = module.SessionManager(max_messages=4)
     history.add_message(role="user", content="judge-user-1")
     history.add_message(role="assistant", content="judge-assistant-1")
     captured: dict[str, object] = {}
@@ -542,8 +548,8 @@ def test_judge_next_step_uses_model_history() -> None:
         goal="goal",
         last_task="task",
         codex_result={"returncode": 0, "final_message": "ok", "stderr": ""},
-        history_manager=history,
-        history_limit=2,
+        session_manager=history,
+        session_limit=2,
     )
 
     assert decision["done"] is True

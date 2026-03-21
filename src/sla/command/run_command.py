@@ -9,8 +9,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from sla.models.session import Session
-from sla.services import ModelHistoryManager
+from sla.services import MainAgentLoop, SessionManager
 
 
 class RunLoopDeps(BaseModel):
@@ -27,7 +26,7 @@ class RunLoopDeps(BaseModel):
     new_activity_summary: Any
     format_activity_summary: Any
     format_token_usage: Any
-    main_agent_prepare_task: Any
+    main_agent_system_prompt: str
     judge_next_step: Any
     build_round_messages: Any
     prompt_next_task_after_done: Any
@@ -80,141 +79,6 @@ def _render_statusline(
     )
 
 
-def _resolve_latest_session_id(active_session_id: str | None, rounds: list[dict[str, Any]]) -> str | None:
-    if isinstance(active_session_id, str) and active_session_id.strip():
-        return active_session_id.strip()
-    for round_record in reversed(rounds):
-        if not isinstance(round_record, dict):
-            continue
-        session_id = round_record.get("session_id")
-        if isinstance(session_id, str) and session_id.strip():
-            return session_id.strip()
-    return None
-
-
-def _normalize_session_id(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    normalized = value.strip()
-    return normalized or None
-
-
-def _build_session_entries(rounds: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    session_entries: dict[str, dict[str, Any]] = {}
-    entry_index = 1
-
-    def _next_entry_key() -> str:
-        nonlocal entry_index
-        key = f"entry_{entry_index}"
-        entry_index += 1
-        return key
-
-    for round_record in rounds:
-        if not isinstance(round_record, dict):
-            continue
-
-        user_input = round_record.get("task")
-        if not isinstance(user_input, str) or not user_input.strip():
-            continue
-
-        subagent_output = round_record.get("codex_final_message")
-        if not isinstance(subagent_output, str) or not subagent_output.strip():
-            subagent_output = ""
-
-        judge_decision = round_record.get("judge_decision")
-        judge_user_prompt = round_record.get("judge_user_prompt")
-        final_response = ""
-        if isinstance(judge_user_prompt, str) and judge_user_prompt.strip():
-            final_response = judge_user_prompt.strip()
-        elif isinstance(judge_decision, dict):
-            final_response = json.dumps(judge_decision, ensure_ascii=False)
-
-        turn_timestamp: Any = None
-        messages = round_record.get("messages")
-        if isinstance(messages, list):
-            for message in messages:
-                if not isinstance(message, dict):
-                    continue
-                for time_key in ("timestamp", "created_at", "time"):
-                    value = message.get(time_key)
-                    if isinstance(value, str) and value.strip():
-                        turn_timestamp = value.strip()
-                        break
-                if turn_timestamp:
-                    break
-
-        common_state = {
-            "round": round_record.get("round"),
-            "session_id": round_record.get("session_id"),
-            "codex_returncode": round_record.get("codex_returncode"),
-            "session_id_missing": round_record.get("session_id_missing"),
-        }
-
-        session_entries[_next_entry_key()] = {
-            "role": "user",
-            "content": user_input.strip(),
-            "timestamp": turn_timestamp,
-            "system_state": {
-                **common_state,
-                "phase": "user_input",
-            },
-        }
-        session_entries[_next_entry_key()] = {
-            "role": "main_agent",
-            "content": user_input.strip(),
-            "timestamp": turn_timestamp,
-            "system_state": {
-                **common_state,
-                "phase": "main_agent_output",
-            },
-        }
-
-        nested_dialogues: dict[str, dict[str, Any]] = {}
-        if isinstance(messages, list):
-            nested_idx = 1
-            for message in messages:
-                if not isinstance(message, dict):
-                    continue
-                role = message.get("role")
-                content = message.get("content")
-                if not isinstance(role, str) or not isinstance(content, str):
-                    continue
-                nested_dialogues[f"dialogue_{nested_idx}"] = {
-                    "role": role,
-                    "content": content,
-                    "timestamp": message.get("timestamp"),
-                    "system_state": {
-                        "source": "round_messages",
-                    },
-                }
-                nested_idx += 1
-
-        session_entries[_next_entry_key()] = {
-            "role": "subagent",
-            "content": subagent_output,
-            "timestamp": turn_timestamp,
-            "system_state": {
-                **common_state,
-                "phase": "subagent_message",
-                "stderr_tail": round_record.get("codex_stderr_tail"),
-            },
-            "nested_dialogues": nested_dialogues,
-        }
-        session_entries[_next_entry_key()] = {
-            "role": "main_agent",
-            "content": final_response,
-            "timestamp": turn_timestamp,
-            "system_state": {
-                **common_state,
-                "phase": "main_agent_final_response",
-                "done": judge_decision.get("done") if isinstance(judge_decision, dict) else None,
-                "next_task": judge_decision.get("next_task") if isinstance(judge_decision, dict) else None,
-            },
-        }
-
-    return session_entries
-
-
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
 
@@ -246,15 +110,14 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         return 2
 
     client = deps.openai_client_factory(api_key=api_key, base_url=base_url)
-    next_task_seed = args.task.strip() if args.task else None
-    if args.task is not None and not next_task_seed:
-        print("Empty task.")
+    next_message_seed = args.task.strip() if args.task else None
+    if args.task is not None and not next_message_seed:
+        print("Empty message.")
         return 2
 
     goal = ""
-    current_task = ""
-    rounds: list[dict[str, Any]] = []
-    active_session_id = _normalize_session_id(deps.resolve_resume_session_id(args.resume))
+    current_message = ""
+    active_session_id = SessionManager.normalize_session_id(deps.resolve_resume_session_id(args.resume))
 
     if args.resume and not active_session_id:
         print(
@@ -270,11 +133,37 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     exit_code = 1
     worktree_session: dict[str, Any] | None = None
     sla_session_id = str(uuid4())
+    created_at = datetime.now(timezone.utc).isoformat()
+    conversation_log_path = Path(args.conversation_log).resolve()
+    conversation_session = SessionManager(
+        max_messages=1,
+        auto_flush=True,
+        write_conversation_log=deps.write_conversation_log,
+    )
+    conversation_session.start_conversation(
+        repo_path=str(repo_path),
+        goal=goal,
+        status="running",
+        codex_session_id=active_session_id,
+        sla_session_id=sla_session_id,
+        max_rounds=args.max_rounds,
+        created_at=created_at,
+    )
+    conversation_log_path = conversation_session.sync_conversation_log_path(
+        path_text=args.conversation_log,
+        resolve_conversation_log_path=deps.resolve_conversation_log_path,
+        session_id=active_session_id,
+    )
+    conversation_session.flush()
     session_round_count = 0
     statusline_total_tokens = 0
     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
-    main_agent_history = ModelHistoryManager(max_messages=30)
-    judge_history = ModelHistoryManager(max_messages=40)
+    main_agent_loop = MainAgentLoop(
+        client=client,
+        manager_model=manager_model,
+        system_prompt=deps.main_agent_system_prompt,
+    )
+    judge_session = SessionManager(max_messages=40)
 
     def _refresh_statusline() -> None:
         deps.set_prompt_statusline(
@@ -314,31 +203,25 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     )
     try:
         while True:
-            task = next_task_seed if next_task_seed is not None else deps.prompt_task()
-            next_task_seed = None
-            if task is None:
-                if not rounds:
-                    print("No task provided.")
+            user_message = next_message_seed if next_message_seed is not None else deps.prompt_task()
+            next_message_seed = None
+            if user_message is None:
+                if not conversation_session.get_rounds():
+                    print("No message provided.")
                     return 2
                 final_status = "stopped_by_user"
                 exit_code = 0
                 break
-            if task.strip() == "/merge":
+            if user_message.strip() == "/merge":
                 _merge_if_requested("/merge")
                 continue
 
-            goal = task
-            current_task = deps.main_agent_prepare_task(
-                client=client,
-                manager_model=manager_model,
-                user_task=task,
-                goal=goal,
-                history_manager=main_agent_history,
-            )
+            goal = user_message
+            current_message = main_agent_loop.explain_user_message(user_message=user_message, goal=goal)
             session_round_count = 0
             final_status = "max_rounds_reached"
             exit_code = 1
-            print(f"[Main Agent] task for codex:\n{current_task}")
+            print(f"[Main Agent] message for codex:\n{current_message}")
 
             try:
                 while True:
@@ -346,9 +229,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         break
                     session_round_count += 1
                     round_number = session_round_count
-                    print(f"\n[Round {round_number}] task: {current_task}")
+                    print(f"\n[Round {round_number}] message: {current_message}")
                     codex_result = deps.run_codex_exec(
-                        task=current_task,
+                        task=current_message,
                         repo_path=repo_path,
                         codex_bin=codex_bin,
                         codex_model=codex_model,
@@ -366,7 +249,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     )
                     if isinstance(codex_result.get("worktree_session"), dict):
                         worktree_session = codex_result["worktree_session"]
-                    round_session_id = _normalize_session_id(codex_result.get("session_id")) or active_session_id
+                    round_session_id = SessionManager.normalize_session_id(codex_result.get("session_id")) or active_session_id
                     if round_session_id:
                         active_session_id = round_session_id
                     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
@@ -388,15 +271,16 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         client=client,
                         judge_model=judge_model,
                         goal=goal,
-                        last_task=current_task,
+                        last_task=current_message,
                         codex_result=codex_result,
-                        history_manager=judge_history,
+                        session_manager=judge_session,
                     )
                     print(f"[Round {round_number}] judge: {json.dumps(decision, ensure_ascii=False)}")
 
                     round_record = {
                         "round": round_number,
-                        "task": current_task,
+                        "message": current_message,
+                        "task": current_message,
                         "codex_returncode": codex_result["returncode"],
                         "session_id": round_session_id,
                         "session_id_missing": round_session_id is None,
@@ -414,9 +298,42 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                                 else ""
                             )
                         ).strip(),
-                        "messages": deps.build_round_messages(current_task, codex_result, decision),
+                        "messages": deps.build_round_messages(current_message, codex_result, decision),
                     }
-                    rounds.append(round_record)
+                    running_rounds = conversation_session.get_rounds() + [round_record]
+                    running_usage = deps.summarize_token_usage(running_rounds)
+                    running_session_id = conversation_session.resolve_latest_session_id(active_session_id)
+                    if round_session_id and not running_session_id:
+                        running_session_id = round_session_id
+                    running_presentation = deps.render_web_conversation(
+                        deps.build_conversation_view(
+                            created_at=created_at,
+                            repo_path=str(repo_path),
+                            goal=goal,
+                            status="running",
+                            codex_session_id=running_session_id,
+                            sla_session_id=sla_session_id,
+                            max_rounds=args.max_rounds,
+                            codex_token_usage_total=running_usage,
+                            rounds=running_rounds,
+                        )
+                    )
+                    conversation_session.record_round(
+                        round_record,
+                        goal=goal,
+                        status="running",
+                        codex_session_id=running_session_id,
+                        codex_token_usage_total=running_usage,
+                        presentation=running_presentation,
+                    )
+                    resolved_running_path = conversation_session.sync_conversation_log_path(
+                        path_text=args.conversation_log,
+                        resolve_conversation_log_path=deps.resolve_conversation_log_path,
+                        session_id=running_session_id,
+                    )
+                    if resolved_running_path != conversation_log_path:
+                        conversation_log_path = resolved_running_path
+                        conversation_session.flush()
 
                     if decision["done"]:
                         while True:
@@ -429,26 +346,26 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                                 _merge_if_requested("/merge")
                                 continue
                             goal = next_goal
-                            current_task = deps.main_agent_prepare_task(
-                                client=client,
-                                manager_model=manager_model,
-                                user_task=next_goal,
-                                goal=goal,
-                                history_manager=main_agent_history,
-                            )
-                            print(f"[Main Agent] task for codex:\n{current_task}")
+                            current_message = main_agent_loop.explain_user_message(user_message=next_goal, goal=goal)
+                            print(f"[Main Agent] message for codex:\n{current_message}")
                             break
                         if final_status == "done":
                             break
                         continue
 
-                    next_task = decision.get("next_task", "").strip()
-                    if not next_task:
-                        print("\nStop: judge did not provide next_task.")
+                    next_message = ""
+                    next_message_value = decision.get("next_message")
+                    if isinstance(next_message_value, str) and next_message_value.strip():
+                        next_message = next_message_value.strip()
+                    elif isinstance(decision.get("next_task"), str) and decision.get("next_task").strip():
+                        next_message = decision.get("next_task").strip()
+                    if not next_message:
+                        print("\nStop: judge did not provide next_message/next_task.")
                         final_status = "missing_next_task"
                         exit_code = 1
                         break
-                    current_task = next_task
+                    current_message = next_message
+                    main_agent_loop.set_current_message(next_message)
             except KeyboardInterrupt:
                 deps.append_prompt_history("task", deps.task_cancelled_history_entry)
                 print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
@@ -463,9 +380,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     finally:
         deps.clear_prompt_statusline()
 
-    created_at = datetime.now(timezone.utc).isoformat()
+    rounds = conversation_session.get_rounds()
     token_usage_total = deps.summarize_token_usage(rounds)
-    latest_session_id = _resolve_latest_session_id(active_session_id, rounds)
+    latest_session_id = conversation_session.resolve_latest_session_id(active_session_id)
     presentation_view = deps.build_conversation_view(
         created_at=created_at,
         repo_path=str(repo_path),
@@ -478,39 +395,22 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         rounds=rounds,
     )
 
-    session_payload = Session(
-        session_id=latest_session_id,
-        user_id=None,
-        entries=_build_session_entries(rounds),
-        created_at=created_at,
-        updated_at=created_at,
+    conversation_session.update_conversation(
+        goal=goal,
         status=final_status,
-        metadata={
-            "round_count": len(rounds),
-            "codex_token_usage_total": token_usage_total,
-        },
+        codex_session_id=latest_session_id,
+        codex_token_usage_total=token_usage_total,
+        presentation=deps.render_web_conversation(presentation_view),
     )
-    session_payload_json = session_payload.model_dump(mode="json", exclude_none=True)
-    session_payload_python = session_payload.model_dump(mode="python", exclude_none=True)
-    conversation_payload = {
-        "created_at": created_at,
-        "repo_path": str(repo_path),
-        "goal": goal,
-        "status": final_status,
-        "codex_session_id": latest_session_id,
-        "sla_session_id": sla_session_id,
-        "max_rounds": args.max_rounds,
-        "session": session_payload_json,
-        "codex_token_usage_total": token_usage_total,
-        "rounds": rounds,
-        "presentation": deps.render_web_conversation(presentation_view),
-    }
-    conversation_log_path = deps.resolve_conversation_log_path(
+    resolved_final_path = conversation_session.sync_conversation_log_path(
         path_text=args.conversation_log,
-        rounds=rounds,
-        session=session_payload_python,
+        resolve_conversation_log_path=deps.resolve_conversation_log_path,
+        session_id=latest_session_id,
     )
-    deps.write_conversation_log(conversation_log_path, conversation_payload)
+    if resolved_final_path != conversation_log_path:
+        conversation_log_path = resolved_final_path
+    conversation_session.flush()
+    conversation_payload = conversation_session.get_conversation_payload()
     print(f"Conversation log written to: {conversation_log_path}")
     print(f"Conversation JSON endpoint (when UI is running): /api/conversation")
 
