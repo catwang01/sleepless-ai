@@ -13,6 +13,8 @@ from typing import Optional, TextIO
 
 from openai import OpenAI
 
+from .services import CodexService, GitService
+
 
 UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
@@ -73,6 +75,8 @@ class CodexWorker:
         self.worktree_branch: Optional[str] = None
         self.source_branch: Optional[str] = None
         self._lock = Lock()
+        self._git_service = GitService(subprocess_module=subprocess)
+        self._codex_service = CodexService(subprocess_module=subprocess)
 
     def run(self, prompt: str, timeout_seconds: int = 300) -> WorkerRunResult:
         with self._lock:
@@ -128,72 +132,21 @@ class CodexWorker:
                 token_usage=token_usage,
             )
 
-    @staticmethod
     def _run_codex_process(
+        self,
         cmd: list[str],
         *,
         cwd: Path,
         timeout: int,
         env: dict[str, str],
     ) -> tuple[int, str, str]:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-            env=env,
-        )
-        stdout_chunks: list[str] = []
-        stderr_chunks: list[str] = []
-
-        def _drain(stream: Optional[TextIO], chunks: list[str]) -> None:
-            if stream is None:
-                return
-            while True:
-                line = stream.readline()
-                if line == "":
-                    break
-                chunks.append(line)
-
-        out_thread = Thread(target=_drain, args=(proc.stdout, stdout_chunks), daemon=True)
-        err_thread = Thread(target=_drain, args=(proc.stderr, stderr_chunks), daemon=True)
-        out_thread.start()
-        err_thread.start()
-
-        returncode: int
-        try:
-            returncode = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            returncode = 124
-            stderr_chunks.append(f"\nTimed out after {timeout}s")
-        finally:
-            out_thread.join(timeout=1)
-            err_thread.join(timeout=1)
-            if proc.stdout is not None:
-                proc.stdout.close()
-            if proc.stderr is not None:
-                proc.stderr.close()
-        return returncode, "".join(stdout_chunks), "".join(stderr_chunks)
+        return self._codex_service.run_exec_streaming(cmd=cmd, cwd=cwd, timeout=timeout, env=env)
 
     def _build_subprocess_env(self) -> dict[str, str]:
-        env = dict(os.environ)
-        if self.clear_proxy_env:
-            for key in (
-                "http_proxy",
-                "https_proxy",
-                "all_proxy",
-                "no_proxy",
-                "HTTP_PROXY",
-                "HTTPS_PROXY",
-                "ALL_PROXY",
-                "NO_PROXY",
-            ):
-                env.pop(key, None)
-        env.update(self.proxy_env)
-        return env
+        return self._codex_service.build_subprocess_env(
+            proxy_env=self.proxy_env,
+            clear_proxy_env=self.clear_proxy_env,
+        )
 
     def finalize_changes(self, commit_message: Optional[str] = None) -> dict[str, object]:
         with self._lock:
@@ -367,41 +320,10 @@ class CodexWorker:
 
     @staticmethod
     def _sanitize_codex_stderr(*, stderr: str, returncode: int, final_message: str) -> str:
-        if not stderr:
-            return ""
-        lowered = stderr.lower()
-        has_transport_marker = "unexpectedcontenttype" in lowered or "channel closed" in lowered
-        if has_transport_marker and returncode == 0 and final_message.strip():
-            return ""
-        return stderr
+        return CodexService.sanitize_stderr(stderr=stderr, returncode=returncode, final_message=final_message)
 
     def _discover_session_id(self, output: str) -> Optional[str]:
-        for line in output.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            if line.startswith("{"):
-                try:
-                    payload = json.loads(line)
-                except json.JSONDecodeError:
-                    pass
-                else:
-                    # Best-effort extraction across known JSONL shapes.
-                    for key in ("session_id", "conversation_id", "thread_id", "id"):
-                        value = payload.get(key)
-                        if isinstance(value, str) and UUID_RE.fullmatch(value):
-                            return value
-                    session = payload.get("session")
-                    if isinstance(session, dict):
-                        sid = session.get("id")
-                        if isinstance(sid, str) and UUID_RE.fullmatch(sid):
-                            return sid
-
-            uuid_match = UUID_RE.search(line)
-            if uuid_match:
-                return uuid_match.group(0)
-
-        return None
+        return self._codex_service.discover_session_id(output, require_uuid=True)
 
     @staticmethod
     def _int_like(value: object) -> Optional[int]:
@@ -443,32 +365,8 @@ class CodexWorker:
 
     @classmethod
     def _discover_token_usage(cls, output: str) -> Optional[dict[str, int]]:
-        best: Optional[dict[str, int]] = None
-        best_score: tuple[int, int, int] = (0, 0, -1)
-        for raw_line in output.splitlines():
-            line = raw_line.strip()
-            if not line or not line.startswith("{"):
-                continue
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-
-            for candidate in cls._walk_json(payload):
-                if not isinstance(candidate, dict):
-                    continue
-                usage = cls._usage_from_payload(candidate)
-                if usage is None:
-                    continue
-                score = (
-                    1 if "total_tokens" in usage else 0,
-                    len(usage),
-                    usage.get("total_tokens", usage.get("input_tokens", 0) + usage.get("output_tokens", 0)),
-                )
-                if score >= best_score:
-                    best = usage
-                    best_score = score
-        return best
+        del cls
+        return CodexService.discover_token_usage(output)
 
     def _ensure_worktree_ready(self) -> None:
         if self.worktree_path is not None:
@@ -512,15 +410,8 @@ class CodexWorker:
             return None
         return branch
 
-    @staticmethod
-    def _git_cmd(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", *args],
-            cwd=cwd,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+    def _git_cmd(self, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        return self._git_service.run(args=args, cwd=cwd)
 
 
 class CodexWorkerPool:

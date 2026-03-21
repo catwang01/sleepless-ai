@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
-import os
 import re
 import subprocess
 import sys
@@ -22,10 +21,12 @@ from openai import OpenAI
 
 try:
     from codex_supervisor.config import load_supervisor_config
+    from codex_supervisor.services import CodexService, GitService
     from codex_supervisor.tui import append_prompt_history, prompt_input
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from codex_supervisor.config import load_supervisor_config
+    from codex_supervisor.services import CodexService, GitService
     from codex_supervisor.tui import append_prompt_history, prompt_input
 
 
@@ -58,6 +59,8 @@ TOKEN_USAGE_ALIASES = {
     "output_tokens": ("output_tokens", "completion_tokens", "outputTokenCount"),
     "total_tokens": ("total_tokens", "totalTokenCount"),
 }
+_GIT_SERVICE = GitService(subprocess_module=subprocess)
+_CODEX_SERVICE = CodexService(subprocess_module=subprocess)
 
 
 def prompt_task() -> str | None:
@@ -184,21 +187,11 @@ def run_codex_exec(
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
 
     try:
-        proc = subprocess.run(
-            cmd,
+        proc = _CODEX_SERVICE.run_exec_once(
+            cmd=cmd,
             cwd=run_repo_path,
-            check=False,
-            capture_output=True,
-            text=True,
             timeout=timeout_seconds,
             env=env,
-        )
-    except subprocess.TimeoutExpired as exc:
-        proc = subprocess.CompletedProcess(
-            args=cmd,
-            returncode=124,
-            stdout=(exc.stdout if isinstance(exc.stdout, str) else ""),
-            stderr=((exc.stderr if isinstance(exc.stderr, str) else "") + f"\nTimed out after {timeout_seconds}s"),
         )
     finally:
         final_message = ""
@@ -235,31 +228,11 @@ def run_codex_exec(
 
 
 def _build_codex_subprocess_env(proxy_env: dict[str, str], clear_proxy_env: bool) -> dict[str, str]:
-    env = dict(os.environ)
-    if clear_proxy_env:
-        for key in (
-            "http_proxy",
-            "https_proxy",
-            "all_proxy",
-            "no_proxy",
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "ALL_PROXY",
-            "NO_PROXY",
-        ):
-            env.pop(key, None)
-    env.update(proxy_env)
-    return env
+    return _CODEX_SERVICE.build_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
 
 
 def _git_cmd(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    return _GIT_SERVICE.run(args=args, cwd=cwd)
 
 
 def _is_git_repo(repo_path: Path) -> bool:
@@ -468,35 +441,7 @@ def _normalize_commit_message(raw: str) -> str | None:
 
 
 def discover_session_id(output: str) -> str | None:
-    for line in output.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-
-        if line.startswith("{"):
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                payload = None
-            if isinstance(payload, dict):
-                for key in ("session_id", "conversation_id", "thread_id"):
-                    value = payload.get(key)
-                    if isinstance(value, str) and value.strip():
-                        return value
-                session = payload.get("session")
-                if isinstance(session, dict):
-                    sid = session.get("id")
-                    if isinstance(sid, str) and sid.strip():
-                        return sid
-                value = payload.get("id")
-                if isinstance(value, str) and UUID_RE.fullmatch(value):
-                    return value
-
-        match = UUID_RE.search(line)
-        if match:
-            return match.group(0)
-
-    return None
+    return _CODEX_SERVICE.discover_session_id(output, require_uuid=False)
 
 
 def _int_like(value: Any) -> int | None:
@@ -538,29 +483,7 @@ def _walk_json(obj: Any, max_depth: int = 5, depth: int = 0):
 
 
 def discover_token_usage(output: str) -> dict[str, int] | None:
-    best: dict[str, int] | None = None
-    best_score: tuple[int, int, int] = (0, 0, -1)
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        if not line or not line.startswith("{"):
-            continue
-        try:
-            payload = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        for candidate in _walk_json(payload):
-            usage = _usage_from_payload(candidate)
-            if usage is None:
-                continue
-            score = (
-                1 if "total_tokens" in usage else 0,
-                len(usage),
-                usage.get("total_tokens", usage.get("input_tokens", 0) + usage.get("output_tokens", 0)),
-            )
-            if score >= best_score:
-                best = usage
-                best_score = score
-    return best
+    return _CODEX_SERVICE.discover_token_usage(output)
 
 
 def format_token_usage(usage: dict[str, int] | None) -> str:
