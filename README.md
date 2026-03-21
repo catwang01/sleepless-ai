@@ -154,6 +154,16 @@ Run loop and serve UI:
 python scripts/simple_codex_loop.py --config config.json --serve-ui
 ```
 
+Resume a previous Codex conversation session:
+
+```bash
+# resume from a known session id
+python scripts/simple_codex_loop.py --config config.json --resume sess_abc123 --task "continue from last step"
+
+# or resume from latest session_id in a saved conversation log
+python scripts/simple_codex_loop.py --config config.json --resume .sla/sessions/2026-03-20-18-20-sess_abc123.json --task "continue from last step"
+```
+
 The script prints:
 - the saved conversation log path on disk
 - the UI URL (for example `http://127.0.0.1:8765`)
