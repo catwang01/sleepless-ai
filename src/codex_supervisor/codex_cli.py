@@ -148,19 +148,17 @@ class CodexWorker:
         )
 
     def _emit_stream_stdout(self, line: str) -> None:
-        self._emit_stream_line(line=line, stream=sys.stdout)
+        self._emit_stream_line(line=line, stream=sys.stdout, stream_name="stdout")
 
     def _emit_stream_stderr(self, line: str) -> None:
-        self._emit_stream_line(line=line, stream=sys.stderr)
+        self._emit_stream_line(line=line, stream=sys.stderr, stream_name="stderr")
 
-    def _emit_stream_line(self, *, line: str, stream: TextIO) -> None:
-        if not line:
+    def _emit_stream_line(self, *, line: str, stream: TextIO, stream_name: str) -> None:
+        message = self._codex_service.format_stream_event_line(line, stream_name=stream_name)
+        if not message:
             return
         prefix = f"[worker {self.worker_id}] "
-        if line.endswith("\n"):
-            stream.write(prefix + line)
-        else:
-            stream.write(prefix + line + "\n")
+        stream.write(prefix + message + "\n")
         stream.flush()
 
     def _build_subprocess_env(self) -> dict[str, str]:

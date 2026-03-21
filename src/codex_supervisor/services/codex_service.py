@@ -150,6 +150,115 @@ class CodexService:
         return returncode, "".join(stdout_chunks), "".join(stderr_chunks)
 
     @staticmethod
+    def _compact_text(value: str, limit: int = 180) -> str:
+        text = " ".join(value.strip().split())
+        if len(text) <= limit:
+            return text
+        return text[: limit - 1] + "…"
+
+    @classmethod
+    def _find_first_string(
+        cls,
+        obj: object,
+        *,
+        keys: tuple[str, ...],
+        max_depth: int = 5,
+        depth: int = 0,
+    ) -> Optional[str]:
+        if depth > max_depth:
+            return None
+        if isinstance(obj, dict):
+            lowered = {str(k).lower(): v for k, v in obj.items()}
+            for key in keys:
+                if key in lowered and isinstance(lowered[key], str) and lowered[key].strip():
+                    return lowered[key].strip()
+            for value in obj.values():
+                found = cls._find_first_string(value, keys=keys, max_depth=max_depth, depth=depth + 1)
+                if found:
+                    return found
+        elif isinstance(obj, list):
+            for item in obj:
+                found = cls._find_first_string(item, keys=keys, max_depth=max_depth, depth=depth + 1)
+                if found:
+                    return found
+        return None
+
+    @classmethod
+    def _find_first_path(
+        cls,
+        obj: object,
+        *,
+        max_depth: int = 5,
+        depth: int = 0,
+    ) -> Optional[str]:
+        return cls._find_first_string(
+            obj,
+            keys=("path", "file", "filepath", "filename", "target", "uri", "cwd", "workdir"),
+            max_depth=max_depth,
+            depth=depth,
+        )
+
+    @classmethod
+    def format_stream_event_line(cls, line: str, *, stream_name: str) -> Optional[str]:
+        stripped = line.strip()
+        if not stripped:
+            return None
+
+        if not stripped.startswith("{"):
+            return cls._compact_text(stripped)
+
+        try:
+            payload = json.loads(stripped)
+        except json.JSONDecodeError:
+            return cls._compact_text(stripped)
+        if not isinstance(payload, dict):
+            return None
+
+        kind = " ".join(
+            [
+                str(payload.get("type", "")),
+                str(payload.get("event", "")),
+                str(payload.get("name", "")),
+                str(payload.get("tool", "")),
+                str(payload.get("tool_name", "")),
+            ]
+        ).lower()
+
+        command = cls._find_first_string(payload, keys=("cmd", "command", "shell_command"))
+        path = cls._find_first_path(payload)
+        pattern = cls._find_first_string(payload, keys=("pattern", "query", "glob", "q"))
+
+        if command:
+            return f"运行命令: {cls._compact_text(command)}"
+
+        if any(token in kind for token in ("apply_patch", "edit", "write", "update", "create", "mkdir", "touch")):
+            if path:
+                return f"修改文件: {cls._compact_text(path)}"
+            return "修改文件"
+
+        if any(token in kind for token in ("delete", "remove", "unlink")):
+            if path:
+                return f"删除文件: {cls._compact_text(path)}"
+            return "删除文件"
+
+        if any(token in kind for token in ("read", "open", "view", "cat")):
+            if path:
+                return f"读取文件: {cls._compact_text(path)}"
+            return "读取文件"
+
+        if any(token in kind for token in ("search", "find", "grep", "rg", "glob")):
+            if pattern:
+                return f"搜索内容: {cls._compact_text(pattern)}"
+            if path:
+                return f"搜索文件: {cls._compact_text(path)}"
+            return "搜索内容"
+
+        if stream_name == "stderr":
+            return cls._compact_text(stripped)
+
+        return None
+
+    @staticmethod
     def sanitize_stderr(*, stderr: str, returncode: int, final_message: str) -> str:
         if not stderr:
             return ""
