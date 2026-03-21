@@ -119,7 +119,7 @@ def test_resolve_conversation_log_path_prefers_top_level_session_placeholder() -
     path = module.resolve_conversation_log_path(
         ".sla/sessions/{session_id}.json",
         rounds,
-        session={"id": "sess_top_level_001", "missing": False},
+        session={"id": "sess_top_level_001"},
     )
 
     assert path.name == "sess_top_level_001.json"
@@ -132,7 +132,7 @@ def test_resolve_conversation_log_path_prefers_top_level_session_id_placeholder(
     path = module.resolve_conversation_log_path(
         ".sla/sessions/{session_id}.json",
         rounds,
-        session={"session_id": "sess_top_level_new_001", "missing": False},
+        session={"session_id": "sess_top_level_new_001"},
     )
 
     assert path.name == "sess_top_level_new_001.json"
@@ -191,7 +191,7 @@ def test_resolve_resume_session_id_from_top_level_session_in_conversation_log(tm
     conversation_path.write_text(
         json.dumps(
             {
-                "session": {"id": "sess_top_level_888", "missing": False},
+                "session": {"id": "sess_top_level_888"},
                 "rounds": [
                     {"session_id": "sess_round_fallback_111"},
                 ],
@@ -211,7 +211,7 @@ def test_resolve_resume_session_id_from_top_level_session_id_in_conversation_log
     conversation_path.write_text(
         json.dumps(
             {
-                "session": {"session_id": "sess_top_level_new_888", "missing": False},
+                "session": {"session_id": "sess_top_level_new_888"},
                 "rounds": [
                     {"session_id": "sess_round_fallback_111"},
                 ],
