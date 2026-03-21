@@ -151,7 +151,7 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
     monkeypatch.setattr(
         module,
         "_generate_commit_message_from_staged_diff",
-        lambda worktree_path: "feat: summarize staged worktree changes",  # noqa: ARG005
+        lambda worktree_path, api_key=None, base_url=None, model=None: "feat: summarize staged worktree changes",  # noqa: ARG005
     )
 
     result = module.run_codex_exec(

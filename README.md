@@ -13,7 +13,7 @@ A parent agent that manages multiple Codex CLI worker sessions via `codex exec` 
 
 - Python 3.10+
 - `codex` installed and available in `PATH`
-- `OPENAI_API_KEY` set in environment
+- `manager.api_key` configured in your config file
 
 ## Install
 
@@ -60,7 +60,6 @@ JSON structure:
   "manager": {
     "agents_file": "AGENTS.md",
     "api_key": "<YOUR_API_KEY>",
-    "api_key_env": "OPENAI_API_KEY",
     "base_url": null,
     "model": "gpt-5.4",
     "models": ["gpt-5.4", "gpt-5.4-mini"],
@@ -89,18 +88,12 @@ Worker proxy:
 - `workers.proxy.http` / `https` / `all` / `no_proxy`: set per-worker proxy env vars
 
 Minimax / OpenAI-compatible setup:
-1. Put your key directly in config via `manager.api_key`, or use env mapping.
+1. Put your key directly in config via `manager.api_key`.
 2. Set in config:
-   - `manager.api_key`: your key (optional if using env)
-   - `manager.api_key_env`: `"MINIMAX_API_KEY"`
+   - `manager.api_key`: your key
    - `manager.base_url`: your OpenAI-compatible endpoint (example: `https://api.minimax.chat/v1`)
    - `manager.models`: your Minimax model ids
    - `manager.api_style`: `"chat_completions"` (recommended for Minimax)
-
-API key precedence:
-- `manager.api_key` (highest)
-- `manager.api_key_env` -> env var value
-- existing `OPENAI_API_KEY` in shell
 
 One-shot manager task:
 
@@ -138,7 +131,7 @@ codex-supervisor --config config.example.json --manager-model gpt-5.4-mini --wor
 - By default, commands include `--skip-git-repo-check` and `--full-auto`.
 - By default, if `repo_path` is a git repo, each worker creates an isolated git worktree before first spawn.
 - Manager can call `finalize_worker(worker_id, commit_message?)` to `git add/commit` in worktree and merge back to base repo.
-- If `finalize_worker` omits `commit_message`, the worker will try to generate one via LLM from staged diff (`OPENAI_API_KEY` required). You can override model via `CODEX_SUPERVISOR_COMMIT_MESSAGE_MODEL` (default `gpt-5.4-mini`).
+- If `finalize_worker` omits `commit_message`, the worker will try to generate one via LLM from staged diff using configured manager credentials.
 - Warmup is disabled by default. The manager enters the main loop first, then workers are spawned lazily on the first dispatched user task.
 - If you want eager startup sessions, set `workers.warmup: true`.
 - Worker tool output always includes `session_id` and `session_id_missing`. Treat `session_id_missing: true` as a worker failure signal.

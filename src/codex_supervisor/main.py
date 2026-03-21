@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -107,7 +107,7 @@ def _build_worker_proxy_env(config: SupervisorConfig) -> tuple[dict[str, str], b
 
 
 def _open_editor(initial_text: str) -> Optional[str]:
-    editor = os.getenv("EDITOR")
+    editor = shutil.which("vim") or shutil.which("nano") or shutil.which("vi")
     if not editor:
         return None
 
@@ -193,7 +193,7 @@ def _read_user_prompt(last_prompt: str | None) -> tuple[str, Optional[str]]:
             print("  /retry      Resend previous prompt")
             print("  /add TEXT   Append TEXT to previous prompt and submit")
             print("  /multiline  Enter multiline prompt editor")
-            print("  /edit       Open $EDITOR to edit prompt")
+            print("  /edit       Open local editor (vim/nano/vi) to edit prompt")
             continue
         if user_input == "/retry":
             if not last_prompt:
@@ -265,18 +265,13 @@ async def _run_manager_turn_interruptible(runtime: ManagerRuntime, user_input: s
         return True, None
 
 
-def _resolve_manager_auth(config: SupervisorConfig) -> None:
-    config.manager.apply_auth_env(os.environ)
-
-
 async def _run(args: argparse.Namespace) -> int:
     config = load_supervisor_config(args.config)
-    _resolve_manager_auth(config)
-    manager_api_key = config.manager.resolve_api_key(os.environ)
+    manager_api_key = config.manager.api_key
     if not manager_api_key:
-        print("OPENAI_API_KEY is required (or set manager.api_key / manager.api_key_env in config).")
+        print("manager.api_key is required in config.")
         return 2
-    manager_base_url = config.manager.resolve_base_url(os.environ)
+    manager_base_url = config.manager.base_url
 
     workers = args.workers if args.workers is not None else config.workers.count
     repo_path = args.repo_path if args.repo_path is not None else Path(config.workers.repo_path)
@@ -323,6 +318,9 @@ async def _run(args: argparse.Namespace) -> int:
         skip_git_repo_check=skip_git_repo_check,
         proxy_env=worker_proxy_env,
         clear_proxy_env=clear_worker_proxy_env,
+        commit_message_api_key=manager_api_key,
+        commit_message_base_url=manager_base_url,
+        commit_message_model=config.manager.model or "gpt-5.4-mini",
     )
     runtime = ManagerRuntime(
         pool=pool,
