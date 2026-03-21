@@ -27,6 +27,10 @@ Initialize config (one-time):
 
 ```bash
 sla init
+# or local executable entrypoint
+./codex init
+# or module entrypoint
+python -m codex init
 ```
 
 This creates `.sla/config.json` and `.sla/AGENTS.md` by default.
@@ -35,6 +39,10 @@ Run with JSON / JSON5 config:
 
 ```bash
 sla run --config .sla/config.json
+# or:
+./codex run --config .sla/config.json
+# or:
+python -m codex run --config .sla/config.json
 ```
 
 Equivalent module invocation from terminal:
