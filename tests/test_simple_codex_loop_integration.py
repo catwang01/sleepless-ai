@@ -168,6 +168,34 @@ def test_parse_args_defaults_legacy_options_to_run_subcommand() -> None:
     assert args.max_rounds == 3
 
 
+def test_parse_args_defaults_to_help_without_args() -> None:
+    module = _load_module()
+
+    args = module._parse_args([])
+
+    assert args.command == "help"
+
+
+def test_parse_args_accepts_help_subcommand() -> None:
+    module = _load_module()
+
+    args = module._parse_args(["help"])
+
+    assert args.command == "help"
+
+
+def test_main_without_args_prints_help(monkeypatch, capsys) -> None:
+    module = _load_module()
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py"])
+
+    exit_code = module.main()
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "Simple Codex loop CLI." in output
+    assert "{init,run,resume,help}" in output
+
+
 def test_main_init_creates_config_file(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     output_path = tmp_path / "config.local.json"

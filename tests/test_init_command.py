@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from codex_supervisor.command import init_command
+from sla.command import init_command
 
 
 def test_run_init_command_reads_templates_from_default_dir(monkeypatch, tmp_path: Path) -> None:
