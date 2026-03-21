@@ -1,26 +1,30 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 
+from pydantic import BaseModel, ConfigDict, Field
 
-@dataclass(frozen=True)
-class MessageView:
+
+class MessageView(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     role: str
     content: str
-    timestamp: str | None = None
+    timestamp: str | None = Field(default=None)
 
 
-@dataclass(frozen=True)
-class RoundView:
+class RoundView(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     round: int
     codex_returncode: int | None
     messages: list[MessageView]
 
 
-@dataclass(frozen=True)
-class ConversationView:
+class ConversationView(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     created_at: str
     repo_path: str
     goal: str
@@ -102,7 +106,7 @@ class WebConversationRenderer:
     """JSON-friendly renderer for browser clients."""
 
     def render(self, data: ConversationView) -> dict[str, Any]:
-        return asdict(data)
+        return data.model_dump(mode="python")
 
 
 class TuiConversationRenderer:
