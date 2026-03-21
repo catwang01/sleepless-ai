@@ -125,7 +125,7 @@ The script prints:
 
 By default, the log file is saved as `.sla/sessions/<yyyy-MM-dd-HH-mm>-<session-id>.json`.
 You can override with `--conversation-log`, and `{session_id}` placeholder is supported.
-Conversation JSON now includes a top-level `session` object (for example `{"session":{"id":"sess_xxx","missing":false}}`)
+Conversation JSON now includes a top-level `session` object (for example `{"session":{"session_id":"sess_xxx","missing":false}}`)
 while keeping legacy `rounds[].session_id` for compatibility.
 
 When UI server is running, use `viewer>` prompt and enter `q` to stop it.

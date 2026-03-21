@@ -711,7 +711,9 @@ def resolve_conversation_log_path(
 ) -> Path:
     session_id: str | None = None
     if isinstance(session, dict):
-        session_value = session.get("id")
+        session_value = session.get("session_id")
+        if not isinstance(session_value, str) or not session_value.strip():
+            session_value = session.get("id")
         if isinstance(session_value, str) and session_value.strip():
             session_id = session_value.strip()
     if not session_id:
@@ -742,7 +744,9 @@ def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
 
     session_payload = payload.get("session")
     if isinstance(session_payload, dict):
-        session_id = session_payload.get("id")
+        session_id = session_payload.get("session_id")
+        if not isinstance(session_id, str) or not session_id.strip():
+            session_id = session_payload.get("id")
         if isinstance(session_id, str) and session_id.strip():
             return session_id.strip()
 
@@ -904,6 +908,7 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
                             codex_session_id=str(
                                 presentation_data.get("codex_session_id")
                                 or payload.get("codex_session_id")
+                                or session_payload.get("session_id")
                                 or session_payload.get("id")
                                 or ""
                             )
@@ -924,7 +929,13 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
                             repo_path=str(payload.get("repo_path") or ""),
                             goal=str(payload.get("goal") or ""),
                             status=str(payload.get("status") or ""),
-                            codex_session_id=str(payload.get("codex_session_id") or session_payload.get("id") or "") or None,
+                            codex_session_id=str(
+                                payload.get("codex_session_id")
+                                or session_payload.get("session_id")
+                                or session_payload.get("id")
+                                or ""
+                            )
+                            or None,
                             sla_session_id=str(payload.get("sla_session_id") or "") or None,
                             max_rounds=int(payload.get("max_rounds") or 0),
                             codex_token_usage_total=payload.get("codex_token_usage_total") or {},

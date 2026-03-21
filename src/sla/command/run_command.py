@@ -98,6 +98,47 @@ def _normalize_session_id(value: Any) -> str | None:
     return normalized or None
 
 
+def _build_session_turns(rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    session_turns: list[dict[str, Any]] = []
+    for round_record in rounds:
+        if not isinstance(round_record, dict):
+            continue
+
+        user_message = round_record.get("task")
+        ai_reply = round_record.get("codex_final_message")
+        if not isinstance(user_message, str) or not user_message.strip():
+            continue
+        if not isinstance(ai_reply, str) or not ai_reply.strip():
+            ai_reply = ""
+
+        turn_timestamp: Any = None
+        messages = round_record.get("messages")
+        if isinstance(messages, list):
+            for message in messages:
+                if not isinstance(message, dict):
+                    continue
+                for time_key in ("timestamp", "created_at", "time"):
+                    value = message.get(time_key)
+                    if isinstance(value, str) and value.strip():
+                        turn_timestamp = value.strip()
+                        break
+                if turn_timestamp:
+                    break
+
+        session_turns.append(
+            {
+                "user_message": user_message.strip(),
+                "ai_reply": ai_reply,
+                "timestamp": turn_timestamp,
+                "metadata": {
+                    "round": round_record.get("round"),
+                    "codex_returncode": round_record.get("codex_returncode"),
+                },
+            }
+        )
+    return session_turns
+
+
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
 
@@ -359,7 +400,19 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         rounds=rounds,
     )
 
-    session_payload = Session(id=latest_session_id, missing=latest_session_id is None)
+    session_payload = Session(
+        session_id=latest_session_id,
+        user_id=None,
+        turns=_build_session_turns(rounds),
+        created_at=created_at,
+        updated_at=created_at,
+        status=final_status,
+        metadata={
+            "round_count": len(rounds),
+            "codex_token_usage_total": token_usage_total,
+        },
+        missing=latest_session_id is None,
+    )
     session_payload_json = session_payload.model_dump(mode="json", exclude_none=True)
     session_payload_python = session_payload.model_dump(mode="python", exclude_none=True)
     conversation_payload = {

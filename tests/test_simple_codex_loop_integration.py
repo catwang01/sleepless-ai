@@ -124,6 +124,19 @@ def test_resolve_conversation_log_path_prefers_top_level_session_placeholder() -
     assert path.name == "sess_top_level_001.json"
 
 
+def test_resolve_conversation_log_path_prefers_top_level_session_id_placeholder() -> None:
+    module = _load_module()
+    rounds = [{"session_id": "sess_legacy_round_value"}]
+
+    path = module.resolve_conversation_log_path(
+        ".sla/sessions/{session_id}.json",
+        rounds,
+        session={"session_id": "sess_top_level_new_001", "missing": False},
+    )
+
+    assert path.name == "sess_top_level_new_001.json"
+
+
 def test_discover_session_id_accepts_non_uuid_session_id_fields() -> None:
     module = _load_module()
     output = '\n'.join([
@@ -189,6 +202,26 @@ def test_resolve_resume_session_id_from_top_level_session_in_conversation_log(tm
     session_id = module.resolve_resume_session_id(str(conversation_path))
 
     assert session_id == "sess_top_level_888"
+
+
+def test_resolve_resume_session_id_from_top_level_session_id_in_conversation_log(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "session": {"session_id": "sess_top_level_new_888", "missing": False},
+                "rounds": [
+                    {"session_id": "sess_round_fallback_111"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    session_id = module.resolve_resume_session_id(str(conversation_path))
+
+    assert session_id == "sess_top_level_new_888"
 
 
 def test_resolve_resume_session_id_returns_none_for_invalid_conversation_log(tmp_path: Path) -> None:
