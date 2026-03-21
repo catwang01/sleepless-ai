@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def _load_module():
-    module_path = Path(__file__).resolve().parents[1] / "scripts" / "simple_codex_loop.py"
+    module_path = Path(__file__).resolve().parents[1] / "src" / "sla" / "simple_codex_loop.py"
     spec = importlib.util.spec_from_file_location("simple_codex_loop_module", module_path)
     assert spec is not None
     assert spec.loader is not None
