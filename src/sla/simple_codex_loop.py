@@ -23,7 +23,7 @@ from openai import OpenAI
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
 from sla.presentation import TuiConversationRenderer, WebConversationRenderer, build_conversation_view
-from sla.services import CodexService, GitService, ModelHistoryManager
+from sla.services import CodexService, GitService, ModelHistoryManager, chat_with_json_extraction
 from sla.tui import append_prompt_history, clear_prompt_statusline, prompt_input, set_prompt_statusline
 
 
@@ -581,7 +581,8 @@ def _generate_commit_message_from_staged_diff(
 
     client = OpenAI(api_key=api_key, base_url=base_url)
     try:
-        resp = client.chat.completions.create(
+        chat_result = chat_with_json_extraction(
+            client=client,
             model=commit_message_model,
             messages=[
                 {
@@ -604,7 +605,22 @@ def _generate_commit_message_from_staged_diff(
         LOGGER.exception("Commit message generation failed")
         return None
 
-    return _normalize_commit_message((resp.choices[0].message.content or "").strip())
+    resp = chat_result.get("response")
+    raw_content = (resp.choices[0].message.content or "").strip() if resp is not None else ""
+    content = ""
+    if isinstance(chat_result, dict):
+        text_value = chat_result.get("text")
+        if isinstance(text_value, str) and text_value.strip():
+            content = text_value.strip()
+        elif "data" in chat_result:
+            data_value = chat_result.get("data")
+            if isinstance(data_value, (dict, list)):
+                content = json.dumps(data_value, ensure_ascii=False)
+            elif data_value is not None:
+                content = str(data_value).strip()
+    if not content:
+        content = raw_content
+    return _normalize_commit_message(content)
 
 
 def _normalize_commit_message(raw: str) -> str | None:
@@ -821,12 +837,27 @@ def judge_next_step(
         messages.extend(history_manager.get_recent(history_limit))
     messages.append({"role": "user", "content": user_content})
     try:
-        resp = client.chat.completions.create(
+        chat_result = chat_with_json_extraction(
+            client=client,
             model=judge_model,
             response_format={"type": "json_object"},
             messages=messages,
         )
-        content = (resp.choices[0].message.content or "").strip()
+        resp = chat_result.get("response")
+        raw_content = (resp.choices[0].message.content or "").strip() if resp is not None else ""
+        content = ""
+        if isinstance(chat_result, dict):
+            text_value = chat_result.get("text")
+            if isinstance(text_value, str) and text_value.strip():
+                content = text_value.strip()
+            elif "data" in chat_result:
+                data_value = chat_result.get("data")
+                if isinstance(data_value, (dict, list)):
+                    content = json.dumps(data_value, ensure_ascii=False)
+                elif data_value is not None:
+                    content = str(data_value).strip()
+        if not content:
+            content = raw_content
     except Exception as exc:  # noqa: BLE001
         LOGGER.exception("Judge request failed")
         print(f"[Judge] request failed: {type(exc).__name__}: {exc}")
@@ -894,12 +925,27 @@ def main_agent_prepare_task(
         messages.extend(history_manager.get_recent(history_limit))
     messages.append({"role": "user", "content": user_content})
     try:
-        resp = client.chat.completions.create(
+        chat_result = chat_with_json_extraction(
+            client=client,
             model=manager_model,
             messages=messages,
             temperature=0,
         )
-        rewritten = (resp.choices[0].message.content or "").strip()
+        resp = chat_result.get("response")
+        raw_content = (resp.choices[0].message.content or "").strip() if resp is not None else ""
+        rewritten = ""
+        if isinstance(chat_result, dict):
+            text_value = chat_result.get("text")
+            if isinstance(text_value, str) and text_value.strip():
+                rewritten = text_value.strip()
+            elif "data" in chat_result:
+                data_value = chat_result.get("data")
+                if isinstance(data_value, (dict, list)):
+                    rewritten = json.dumps(data_value, ensure_ascii=False)
+                elif data_value is not None:
+                    rewritten = str(data_value).strip()
+        if not rewritten:
+            rewritten = raw_content
         result = rewritten or user_task
         if history_manager is not None:
             history_manager.add_messages(
@@ -1145,6 +1191,7 @@ def _run_loop(args: argparse.Namespace) -> int:
     web_renderer = WebConversationRenderer()
     deps = RunLoopDeps(
         load_supervisor_config=load_supervisor_config,
+        openai_client_factory=OpenAI,
         resolve_commit_message_model=_resolve_commit_message_model,
         resolve_resume_session_id=resolve_resume_session_id,
         prompt_task=prompt_task,

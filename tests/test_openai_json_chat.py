@@ -19,7 +19,7 @@ def _mock_response(content: str) -> SimpleNamespace:
     )
 
 
-def test_chat_with_json_extraction_returns_none_when_no_think_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_chat_with_json_extraction_returns_text_json_when_no_think_tag(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
     def fake_create(**kwargs):
@@ -29,15 +29,17 @@ def test_chat_with_json_extraction_returns_none_when_no_think_tag(monkeypatch: p
     fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
     monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
 
-    response, parsed_json = chat_with_json_extraction(
+    parsed = chat_with_json_extraction(
         model="gpt-5.4-mini",
         messages=[{"role": "user", "content": "test"}],
         temperature=0.2,
         max_tokens=123,
     )
 
+    response = parsed["response"]
     assert response.choices[0].message.content == "plain response without tags"
-    assert parsed_json is None
+    assert parsed["thinking"] == ""
+    assert parsed["text"] == "plain response without tags"
     assert captured == {
         "model": "gpt-5.4-mini",
         "messages": [{"role": "user", "content": "test"}],
@@ -54,9 +56,10 @@ def test_chat_with_json_extraction_parses_single_think_payload(monkeypatch: pyte
     fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
     monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
 
-    _, parsed_json = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+    parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
 
-    assert parsed_json == {"ok": True, "count": 1}
+    assert parsed["thinking"] == '{"ok": true, "count": 1}'
+    assert parsed["data"] == {"ok": True, "count": 1}
 
 
 def test_chat_with_json_extraction_parses_all_think_segments(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -67,9 +70,10 @@ def test_chat_with_json_extraction_parses_all_think_segments(monkeypatch: pytest
     fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
     monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
 
-    _, parsed_json = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+    parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
 
-    assert parsed_json == [{"a": 1}, {"b": 2}]
+    assert parsed["thinking"] == '{"a":1}\n{"b":2}'
+    assert parsed["data"] == [{"a": 1}, {"b": 2}]
 
 
 def test_chat_with_json_extraction_falls_back_to_text_when_segment_is_not_json(
@@ -82,9 +86,10 @@ def test_chat_with_json_extraction_falls_back_to_text_when_segment_is_not_json(
     fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
     monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
 
-    _, parsed_json = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+    parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
 
-    assert parsed_json == {"thinking": "", "text": "{not-valid-json}"}
+    assert parsed["thinking"] == "{not-valid-json}"
+    assert parsed["text"] == ""
 
 
 def test_chat_with_json_extraction_prefers_chat_method_when_available(
@@ -105,9 +110,10 @@ def test_chat_with_json_extraction_prefers_chat_method_when_available(
     fake_chat_module = SimpleNamespace(completions=SimpleNamespace(chat=fake_chat, create=fake_create))
     monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
 
-    _, parsed_json = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+    parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
 
-    assert parsed_json == {"via": "chat"}
+    assert parsed["thinking"] == '{"via":"chat"}'
+    assert parsed["data"] == {"via": "chat"}
     assert calls == ["chat"]
 
 

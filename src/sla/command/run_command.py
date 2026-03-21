@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from openai import OpenAI
 from pydantic import BaseModel, ConfigDict
 
 from sla.models.session import Session
@@ -18,6 +17,7 @@ class RunLoopDeps(BaseModel):
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True, extra="forbid")
 
     load_supervisor_config: Any
+    openai_client_factory: Any
     resolve_commit_message_model: Any
     resolve_resume_session_id: Any
     prompt_task: Any
@@ -245,7 +245,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         print("Missing API key. Provide manager.api_key in config, or --api-key.")
         return 2
 
-    client = OpenAI(api_key=api_key, base_url=base_url)
+    client = deps.openai_client_factory(api_key=api_key, base_url=base_url)
     next_task_seed = args.task.strip() if args.task else None
     if args.task is not None and not next_task_seed:
         print("Empty task.")

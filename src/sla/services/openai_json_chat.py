@@ -44,11 +44,16 @@ def _extract_response_text(response: Any) -> str:
     return ""
 
 
-def _resolve_chat_callable() -> Any:
-    if openai_chat is None:
-        raise RuntimeError("openai package is required to call chat completions")
+def _resolve_chat_callable(client: Any | None = None) -> Any:
+    if client is not None:
+        completions = getattr(getattr(client, "chat", None), "completions", None)
+        if completions is None:
+            raise AttributeError("Provided client does not expose chat.completions")
+    else:
+        if openai_chat is None:
+            raise RuntimeError("openai package is required to call chat completions")
+        completions = openai_chat.completions
 
-    completions = openai_chat.completions
     chat_method = getattr(completions, "chat", None)
     if callable(chat_method):
         return chat_method
@@ -58,6 +63,24 @@ def _resolve_chat_callable() -> Any:
         return create_method
 
     raise AttributeError("Neither chat.completions.chat nor chat.completions.create is available")
+
+
+def call_chat_completions(
+    *,
+    model: str,
+    messages: list,
+    client: Any | None = None,
+    temperature: float | None = None,
+    **kwargs: Any,
+) -> Any:
+    request_kwargs: dict[str, Any] = {"model": model, "messages": messages, **kwargs}
+    if temperature is not None:
+        request_kwargs["temperature"] = temperature
+    return _resolve_chat_callable(client=client)(**request_kwargs)
+
+
+def extract_response_text(response: Any) -> str:
+    return _extract_response_text(response)
 
 
 def parse_response(response: str) -> dict[str, Any]:
@@ -89,23 +112,42 @@ def parse_response(response: str) -> dict[str, Any]:
     return {"thinking": thinking, "text": text}
 
 
-def chat_with_json_extraction(model: str, messages: list, temperature: float = 0.7, **kwargs) -> tuple:
-    request_kwargs = {"model": model, "messages": messages, "temperature": temperature, **kwargs}
-    response = _resolve_chat_callable()(**request_kwargs)
+def chat_with_json_extraction(
+    model: str,
+    messages: list,
+    temperature: float = 0.7,
+    client: Any | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    response = call_chat_completions(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        client=client,
+        **kwargs,
+    )
     content = _extract_response_text(response)
-    think_segments = [segment.strip() for segment in THINK_TAG_RE.findall(content)]
+    parsed_payload = parse_response(content)
+    if not isinstance(parsed_payload, dict):
+        return {"response": response, "thinking": "", "text": content}
 
-    if not think_segments:
-        return response, None
+    thinking = parsed_payload.get("thinking")
+    result: dict[str, Any] = {"response": response, "thinking": thinking if isinstance(thinking, str) else ""}
+    if "data" in parsed_payload:
+        result["data"] = parsed_payload["data"]
+        return result
 
-    parsed_results: list[Any] = []
+    think_segments = [segment.strip() for segment in THINK_TAG_RE.findall(content) if segment.strip()]
+    parsed_data_list: list[Any] = []
     for segment in think_segments:
-        parsed = parse_response(segment)
-        if "data" in parsed:
-            parsed_results.append(parsed["data"])
-        else:
-            parsed_results.append(parsed)
+        segment_payload = parse_response(segment)
+        if isinstance(segment_payload, dict) and "data" in segment_payload:
+            parsed_data_list.append(segment_payload["data"])
 
-    if len(parsed_results) == 1:
-        return response, parsed_results[0]
-    return response, parsed_results
+    if parsed_data_list:
+        result["data"] = parsed_data_list[0] if len(parsed_data_list) == 1 else parsed_data_list
+        return result
+
+    text = parsed_payload.get("text")
+    result["text"] = text.strip() if isinstance(text, str) else ""
+    return result
