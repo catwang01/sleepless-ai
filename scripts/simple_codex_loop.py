@@ -72,6 +72,26 @@ DEFAULT_INIT_CONFIG = """{
   }
 }
 """
+DEFAULT_INIT_AGENTS = """You are the manager agent for a Codex worker pool.
+
+Your responsibilities:
+1. Understand the user goal and split it into concrete subtasks，保证指定合理的计划，产生切实可行的 spec，然后将你的 spec 发送给 codex，让他完成
+2. 你需要制定明确，可验收的标准来监督 codex 完成 spec 中的代码实现这些可验收标准包括代码能否正确编译、有没有足够的单元测试和集成测试
+3. 你需要明确指导 codex 来编写测试用例和运行测试用例。
+
+
+Execution policy:
+1. Prefer parallelizable decomposition and short tasks per worker.
+2. Keep workers sticky to their session context.
+3. Retry failed tasks once with a clarified prompt before escalating.
+4. Do not invent command outputs. Report tool results exactly.
+
+Output policy:
+1. Lead with result summary.
+2. Include a per-worker status section.
+3. Every worker status entry must include `session_id` (or explicitly mark it missing).
+4. End with next actions if the task is incomplete.
+"""
 
 
 def _new_activity_summary() -> dict[str, Any]:
@@ -799,7 +819,7 @@ def _resolve_commit_message_model(manager_model: str | None, manager_models: lis
 
 def _build_run_parser(name: str, *, with_resume_option: bool) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--config", default="config.json", help="JSON/JSON5 config path.")
+    parser.add_argument("--config", default=".sla/config.json", help="JSON/JSON5 config path.")
     parser.add_argument("--task", default=None, help="Initial task. If omitted, read from stdin prompt.")
     parser.add_argument("--repo-path", default=None, help="Path where codex exec runs.")
     parser.add_argument("--codex-bin", default=None, help="Codex binary.")
@@ -836,7 +856,8 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
 
     init_parser = subparsers.add_parser("init", help="Generate a starter config file.")
-    init_parser.add_argument("--output", default="config.json", help="Path to write config file.")
+    init_parser.add_argument("--output", default=".sla/config.json", help="Path to write config file.")
+    init_parser.add_argument("--agents-output", default=".sla/AGENTS.md", help="Path to write AGENTS.md file.")
     init_parser.add_argument("--force", action="store_true", help="Overwrite existing target file.")
 
     run_parent = _build_run_parser("run", with_resume_option=True)
@@ -868,12 +889,29 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _run_init(args: argparse.Namespace) -> int:
     output_path = Path(args.output).expanduser()
-    if output_path.exists() and not args.force:
-        print(f"Config already exists: {output_path}. Use --force to overwrite.")
+    agents_output_path = Path(args.agents_output).expanduser()
+
+    existing_targets: list[Path] = []
+    if output_path.exists():
+        existing_targets.append(output_path)
+    if agents_output_path.exists():
+        existing_targets.append(agents_output_path)
+    if existing_targets and not args.force:
+        existing_text = ", ".join(str(p) for p in existing_targets)
+        print(f"Init target already exists: {existing_text}. Use --force to overwrite.")
         return 2
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    agents_output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(DEFAULT_INIT_CONFIG, encoding="utf-8")
+    root_agents_path = Path("AGENTS.md")
+    if root_agents_path.exists():
+        agents_text = root_agents_path.read_text(encoding="utf-8")
+    else:
+        agents_text = DEFAULT_INIT_AGENTS
+    agents_output_path.write_text(agents_text, encoding="utf-8")
     print(f"Created config: {output_path}")
+    print(f"Created agents file: {agents_output_path}")
     return 0
 
 
