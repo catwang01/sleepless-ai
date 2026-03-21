@@ -44,7 +44,7 @@ class _FakeCodexPopen:
         return self._returncode
 
 
-def test_run_codex_exec_uses_worktree_and_merges(monkeypatch, tmp_path: Path) -> None:
+def test_run_codex_exec_uses_worktree_without_auto_merge(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     calls: list[tuple[list[str], Path]] = []
     state: dict[str, Path] = {}
@@ -67,10 +67,8 @@ def test_run_codex_exec_uses_worktree_and_merges(monkeypatch, tmp_path: Path) ->
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:2] == ["git", "commit"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="[branch] commit", stderr="")
-        if cmd[:2] == ["git", "merge"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
-        if cmd[:3] == ["git", "worktree", "remove"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "merge"] or cmd[:3] == ["git", "worktree", "remove"]:
+            raise AssertionError(f"should not auto merge/remove {cmd}")
         raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
@@ -96,8 +94,10 @@ def test_run_codex_exec_uses_worktree_and_merges(monkeypatch, tmp_path: Path) ->
 
     codex_cwd = next(cwd for cmd, cwd in calls if cmd[0] == "fake-codex")
     assert codex_cwd == state["worktree"]
-    assert result["worktree"]["finalized"] is True
+    assert result["worktree"]["prepared"] is True
     assert result["worktree"]["committed"] is True
+    assert result["worktree"]["initialized"] is True
+    assert result["worktree_session"]["path"] == str(state["worktree"])
 
 
 def test_run_codex_exec_worktree_no_changes_skips_commit_and_merge(monkeypatch, tmp_path: Path) -> None:
@@ -117,9 +117,9 @@ def test_run_codex_exec_worktree_no_changes_skips_commit_and_merge(monkeypatch, 
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:3] == ["git", "status", "--porcelain"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        if cmd[:3] == ["git", "worktree", "remove"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        if cmd[:3] == ["git", "add", "-A"] or cmd[:2] == ["git", "commit"] or cmd[:2] == ["git", "merge"]:
+        if cmd[:3] == ["git", "worktree", "remove"] or cmd[:2] == ["git", "merge"]:
+            raise AssertionError(f"should not call {cmd}")
+        if cmd[:3] == ["git", "add", "-A"] or cmd[:2] == ["git", "commit"]:
             raise AssertionError(f"should not call {cmd}")
         raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
 
@@ -144,7 +144,7 @@ def test_run_codex_exec_worktree_no_changes_skips_commit_and_merge(monkeypatch, 
         use_git_worktree=True,
     )
 
-    assert result["worktree"]["finalized"] is True
+    assert result["worktree"]["prepared"] is True
     assert result["worktree"]["committed"] is False
 
 
@@ -169,10 +169,8 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
         if cmd[:2] == ["git", "commit"]:
             commit_messages.append(cmd[-1])
             return subprocess.CompletedProcess(cmd, 0, stdout="[branch] commit", stderr="")
-        if cmd[:2] == ["git", "merge"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
-        if cmd[:3] == ["git", "worktree", "remove"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "merge"] or cmd[:3] == ["git", "worktree", "remove"]:
+            raise AssertionError(f"should not auto merge/remove {cmd}")
         raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
@@ -201,10 +199,40 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
         use_git_worktree=True,
     )
 
-    assert result["worktree"]["finalized"] is True
+    assert result["worktree"]["prepared"] is True
     assert result["worktree"]["commit_message_source"] == "llm"
     assert result["worktree"]["commit_message"] == "feat: summarize staged worktree changes"
     assert commit_messages == ["feat: summarize staged worktree changes"]
+
+
+def test_merge_codex_worktree_merges_and_removes(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    worktree_path = tmp_path / ".sla_worktrees" / "loop-1"
+    worktree_path.mkdir(parents=True, exist_ok=True)
+
+    calls: list[tuple[list[str], Path]] = []
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        cwd_path = Path(cwd) if cwd is not None else tmp_path
+        calls.append((list(cmd), cwd_path))
+        if cmd[:2] == ["git", "merge"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.merge_codex_worktree(
+        base_repo_path=tmp_path,
+        worktree_session={"path": str(worktree_path), "branch": "codex-loop-1"},
+    )
+
+    assert result["merged"] is True
+    assert [cmd for cmd, _cwd in calls] == [
+        ["git", "merge", "--no-ff", "--no-edit", "codex-loop-1"],
+        ["git", "worktree", "remove", str(worktree_path), "--force"],
+    ]
 
 
 def test_normalize_commit_message_rejects_placeholder_tokens() -> None:

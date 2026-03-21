@@ -270,3 +270,127 @@ def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_
 
     assert exit_code == 0
     assert dispatched_tasks == ["MAIN::original user task"]
+
+
+def test_main_merges_worktree_when_judge_allows_merge(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    prompts = iter(["initial task", "exit"])
+    merge_calls: list[dict[str, object]] = []
+    decisions = iter([{"done": True, "next_task": "", "reason": "done", "allow_merge": True}])
+
+    proxy = SimpleNamespace(to_env=lambda: ({}, False))
+    cfg = SimpleNamespace(
+        workers=SimpleNamespace(
+            repo_path=str(tmp_path),
+            codex_bin="codex",
+            model=None,
+            skip_git_repo_check=False,
+            full_auto=False,
+            use_git_worktree=True,
+            proxy=proxy,
+        ),
+        manager=SimpleNamespace(
+            models=[],
+            model="gpt-5.4-mini",
+            base_url=None,
+            api_key="test-key",
+            api_key_env=None,
+        ),
+    )
+
+    monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
+    monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
+    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+
+    monkeypatch.setattr(
+        module,
+        "run_codex_exec",
+        lambda **_kwargs: {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "final_message": "ok",
+            "session_id": "sess_123",
+            "session_id_missing": False,
+            "token_usage": {},
+            "command": ["codex", "exec"],
+            "worktree_session": {"path": str(tmp_path / ".sla_worktrees" / "loop-1"), "branch": "codex-loop-1"},
+        },
+    )
+    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
+    monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
+    monkeypatch.setattr(
+        module,
+        "merge_codex_worktree",
+        lambda **kwargs: merge_calls.append(kwargs) or {"merged": True, "merged_branch": "codex-loop-1"},
+    )
+
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
+    exit_code = module.main()
+
+    assert exit_code == 0
+    assert len(merge_calls) == 1
+    assert merge_calls[0]["worktree_session"]["branch"] == "codex-loop-1"
+
+
+def test_main_merges_worktree_when_user_inputs_merge_command(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    prompts = iter(["initial task", "/merge", "exit"])
+    merge_calls: list[dict[str, object]] = []
+    decisions = iter([{"done": True, "next_task": "", "reason": "done", "allow_merge": False}])
+
+    proxy = SimpleNamespace(to_env=lambda: ({}, False))
+    cfg = SimpleNamespace(
+        workers=SimpleNamespace(
+            repo_path=str(tmp_path),
+            codex_bin="codex",
+            model=None,
+            skip_git_repo_check=False,
+            full_auto=False,
+            use_git_worktree=True,
+            proxy=proxy,
+        ),
+        manager=SimpleNamespace(
+            models=[],
+            model="gpt-5.4-mini",
+            base_url=None,
+            api_key="test-key",
+            api_key_env=None,
+        ),
+    )
+
+    monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
+    monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
+    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+
+    monkeypatch.setattr(
+        module,
+        "run_codex_exec",
+        lambda **_kwargs: {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "final_message": "ok",
+            "session_id": "sess_123",
+            "session_id_missing": False,
+            "token_usage": {},
+            "command": ["codex", "exec"],
+            "worktree_session": {"path": str(tmp_path / ".sla_worktrees" / "loop-1"), "branch": "codex-loop-1"},
+        },
+    )
+    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
+    monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
+    monkeypatch.setattr(
+        module,
+        "merge_codex_worktree",
+        lambda **kwargs: merge_calls.append(kwargs) or {"merged": True, "merged_branch": "codex-loop-1"},
+    )
+
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
+    exit_code = module.main()
+
+    assert exit_code == 0
+    assert len(merge_calls) == 1
+    assert merge_calls[0]["worktree_session"]["branch"] == "codex-loop-1"
