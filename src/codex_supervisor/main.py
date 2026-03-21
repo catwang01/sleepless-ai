@@ -266,29 +266,17 @@ async def _run_manager_turn_interruptible(runtime: ManagerRuntime, user_input: s
 
 
 def _resolve_manager_auth(config: SupervisorConfig) -> None:
-    manager_cfg = config.manager
-    base_url = manager_cfg.base_url
-    if isinstance(base_url, str) and base_url.strip():
-        os.environ["OPENAI_BASE_URL"] = base_url.strip()
-
-    api_key = manager_cfg.api_key
-    if isinstance(api_key, str) and api_key.strip():
-        os.environ["OPENAI_API_KEY"] = api_key.strip()
-        return
-
-    api_key_env = manager_cfg.api_key_env
-    if isinstance(api_key_env, str) and api_key_env.strip():
-        candidate = os.getenv(api_key_env.strip())
-        if candidate and not os.getenv("OPENAI_API_KEY"):
-            os.environ["OPENAI_API_KEY"] = candidate
+    config.manager.apply_auth_env(os.environ)
 
 
 async def _run(args: argparse.Namespace) -> int:
     config = load_supervisor_config(args.config)
     _resolve_manager_auth(config)
-    if not os.getenv("OPENAI_API_KEY"):
+    manager_api_key = config.manager.resolve_api_key(os.environ)
+    if not manager_api_key:
         print("OPENAI_API_KEY is required (or set manager.api_key / manager.api_key_env in config).")
         return 2
+    manager_base_url = config.manager.resolve_base_url(os.environ)
 
     workers = args.workers if args.workers is not None else config.workers.count
     repo_path = args.repo_path if args.repo_path is not None else Path(config.workers.repo_path)
@@ -311,7 +299,7 @@ async def _run(args: argparse.Namespace) -> int:
     )
     manager_api_style = args.manager_api_style if args.manager_api_style is not None else config.manager.api_style
     if manager_api_style is None:
-        base_url = os.environ.get("OPENAI_BASE_URL", "")
+        base_url = manager_base_url or ""
         if "minimax" in base_url.lower():
             manager_api_style = "chat_completions"
         else:
@@ -342,6 +330,8 @@ async def _run(args: argparse.Namespace) -> int:
         manager_models=manager_models,
         model_strategy=model_strategy,
         api_style=manager_api_style,
+        manager_api_key=manager_api_key,
+        manager_base_url=manager_base_url,
     )
 
     if warmup:

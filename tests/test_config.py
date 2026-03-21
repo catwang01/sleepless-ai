@@ -29,6 +29,47 @@ def test_manager_models_string_is_normalized() -> None:
     assert cfg.manager.models == ["gpt-5.4-mini"]
 
 
+def test_manager_auth_resolution_prefers_config_values() -> None:
+    cfg = SupervisorConfig.from_dict(
+        {
+            "manager": {
+                "base_url": " https://example.com/v1 ",
+                "api_key": " sk-config ",
+                "api_key_env": "CUSTOM_OPENAI_KEY",
+            }
+        }
+    )
+    env = {
+        "CUSTOM_OPENAI_KEY": "sk-custom",
+        "OPENAI_API_KEY": "sk-fallback",
+        "OPENAI_BASE_URL": "https://fallback.example/v1",
+    }
+
+    assert cfg.manager.resolve_api_key(env) == "sk-config"
+    assert cfg.manager.resolve_base_url(env) == "https://example.com/v1"
+
+
+def test_manager_auth_resolution_falls_back_to_env_entries() -> None:
+    cfg = SupervisorConfig.from_dict({"manager": {"api_key_env": "CUSTOM_OPENAI_KEY"}})
+    env = {
+        "CUSTOM_OPENAI_KEY": " sk-custom ",
+        "OPENAI_API_KEY": "sk-fallback",
+        "OPENAI_BASE_URL": " https://example.com/v1 ",
+    }
+
+    assert cfg.manager.resolve_api_key(env) == "sk-custom"
+    assert cfg.manager.resolve_base_url(env) == "https://example.com/v1"
+
+
+def test_manager_apply_auth_env_keeps_existing_openai_key_when_using_api_key_env() -> None:
+    cfg = SupervisorConfig.from_dict({"manager": {"api_key_env": "CUSTOM_OPENAI_KEY"}})
+    env = {"CUSTOM_OPENAI_KEY": "sk-custom", "OPENAI_API_KEY": "existing"}
+
+    cfg.manager.apply_auth_env(env)
+
+    assert env["OPENAI_API_KEY"] == "existing"
+
+
 def test_proxy_env_building_strips_and_sets_uppercase() -> None:
     cfg = SupervisorConfig.from_dict(
         {

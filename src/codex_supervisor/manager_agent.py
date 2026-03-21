@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 from asyncio import to_thread
 from dataclasses import dataclass
 from typing import Any, Optional, cast
@@ -27,6 +26,8 @@ class ManagerRuntime:
     manager_models: Optional[list[str]] = None
     model_strategy: str = "round_robin"
     api_style: str = "responses"
+    manager_api_key: Optional[str] = None
+    manager_base_url: Optional[str] = None
     _model_cursor: int = 0
 
     def next_model(self) -> Optional[str]:
@@ -180,8 +181,8 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
         "Summarize worker outputs and surface command failures clearly."
     )
     client = OpenAI(
-        api_key=os.environ.get("OPENAI_API_KEY"),
-        base_url=os.environ.get("OPENAI_BASE_URL"),
+        api_key=runtime.manager_api_key,
+        base_url=runtime.manager_base_url,
     )
     chosen_model = model or runtime.next_model() or "gpt-5.4-mini"
     tools: list[dict[str, Any]] = [
