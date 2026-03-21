@@ -2,14 +2,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+DEFAULTS_DIR = Path(__file__).resolve().parents[1] / "default"
+DEFAULT_INIT_CONFIG_PATH = DEFAULTS_DIR / "config.json"
+DEFAULT_INIT_AGENTS_PATH = DEFAULTS_DIR / "AGENTS.md"
+
+
+def _read_template(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
 
 def run_init_command(
     output: str,
     agents_output: str,
     *,
     force: bool,
-    default_init_config: str,
-    default_init_agents: str,
 ) -> int:
     output_path = Path(output).expanduser()
     agents_output_path = Path(agents_output).expanduser()
@@ -26,12 +32,12 @@ def run_init_command(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     agents_output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(default_init_config, encoding="utf-8")
+    output_path.write_text(_read_template(DEFAULT_INIT_CONFIG_PATH), encoding="utf-8")
     root_agents_path = Path("AGENTS.md")
     if root_agents_path.exists():
         agents_text = root_agents_path.read_text(encoding="utf-8")
     else:
-        agents_text = default_init_agents
+        agents_text = _read_template(DEFAULT_INIT_AGENTS_PATH)
     agents_output_path.write_text(agents_text, encoding="utf-8")
     print(f"Created config: {output_path}")
     print(f"Created agents file: {agents_output_path}")
