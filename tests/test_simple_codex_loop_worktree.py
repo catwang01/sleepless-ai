@@ -58,6 +58,8 @@ def test_run_codex_exec_uses_worktree_without_auto_merge(monkeypatch, tmp_path: 
             return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
         if cmd[:3] == ["git", "worktree", "add"]:
             worktree_path = Path(cmd[5])
+            assert worktree_path.parent.parent == tmp_path / ".sla"
+            assert worktree_path.parent.name == "worktrees"
             worktree_path.mkdir(parents=True, exist_ok=True)
             state["worktree"] = worktree_path
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
