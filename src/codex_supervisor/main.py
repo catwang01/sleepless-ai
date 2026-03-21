@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+from .command import dispatch_prompt_command
 from .codex_cli import CodexWorkerPool
 from .config import SupervisorConfig, load_supervisor_config
 from .manager_agent import ManagerRuntime, run_manager_turn
@@ -217,53 +218,17 @@ def _read_user_prompt(last_prompt: str | None) -> tuple[str, Optional[str]]:
         if not user_input:
             continue
 
-        if user_input.lower() in {"exit", "quit", "/exit"}:
-            return "exit", None
-        if user_input in {"/help", "help"}:
-            print("Commands:")
-            print("  /help       Show help")
-            print("  /exit       Quit")
-            print("  /retry      Resend previous prompt")
-            print("  /add TEXT   Append TEXT to previous prompt and submit")
-            print("  /multiline  Enter multiline prompt editor")
-            print("  TEXT\\       Continue prompt on next lines (end with a non-\\ line)")
-            print("  /edit       Open local editor (vim/nano/vi) to edit prompt")
-            continue
-        if user_input == "/retry":
-            if not last_prompt:
-                print("No previous prompt to retry.")
+        command_result = dispatch_prompt_command(
+            user_input,
+            last_prompt=last_prompt,
+            read_multiline_prompt=lambda seed: _read_multiline_prompt(seed=seed),
+            open_editor=_open_editor,
+            read_continuation_prompt=_read_continuation_prompt,
+        )
+        if command_result.matched:
+            if command_result.action is None:
                 continue
-            return "submit", last_prompt
-        if user_input == "/multiline":
-            edited = _read_multiline_prompt(seed=last_prompt)
-            if edited:
-                return "submit", edited
-            continue
-        if user_input == "/edit":
-            edited = _open_editor(last_prompt or "")
-            if edited:
-                return "submit", edited
-            print("No prompt submitted from editor.")
-            continue
-        lowered = user_input.lower()
-        if lowered.startswith("/add ") or lowered.startswith("add "):
-            parts = user_input.split(maxsplit=1)
-            addition = parts[1].strip() if len(parts) > 1 else ""
-            if not addition:
-                print("Usage: /add TEXT")
-                continue
-            if last_prompt:
-                return "submit", f"{last_prompt}\n{addition}"
-            return "submit", addition
-        if lowered in {"/add", "add"}:
-            print("Usage: /add TEXT")
-            continue
-
-        if user_input.endswith("\\"):
-            continued = _read_continuation_prompt(user_input)
-            if continued:
-                return "submit", continued
-            continue
+            return command_result.action, command_result.payload
 
         return "submit", user_input
 
