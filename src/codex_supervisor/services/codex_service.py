@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from threading import Thread
@@ -199,6 +200,109 @@ class CodexService:
         )
 
     @classmethod
+    def _find_first_int(
+        cls,
+        obj: object,
+        *,
+        keys: tuple[str, ...],
+        max_depth: int = 5,
+        depth: int = 0,
+    ) -> Optional[int]:
+        if depth > max_depth:
+            return None
+        if isinstance(obj, dict):
+            lowered = {str(k).lower(): v for k, v in obj.items()}
+            for key in keys:
+                if key in lowered:
+                    parsed = cls._int_like(lowered[key])
+                    if parsed is not None:
+                        return parsed
+            for value in obj.values():
+                found = cls._find_first_int(value, keys=keys, max_depth=max_depth, depth=depth + 1)
+                if found is not None:
+                    return found
+        elif isinstance(obj, list):
+            for item in obj:
+                found = cls._find_first_int(item, keys=keys, max_depth=max_depth, depth=depth + 1)
+                if found is not None:
+                    return found
+        return None
+
+    @classmethod
+    def _describe_shell_command(cls, command: str) -> str:
+        compact = cls._compact_text(command)
+        raw = command.strip()
+
+        range_match = re.search(r"sed\s+-n\s+['\"]?(\d+),(\d+)p['\"]?", raw)
+        if range_match:
+            start = int(range_match.group(1))
+            end = int(range_match.group(2))
+            line_count = end - start + 1 if end >= start else 0
+            path_match = re.search(r"sed\s+-n\s+['\"]?\d+,\d+p['\"]?\s+([^\s|]+)", raw)
+            if not path_match:
+                path_match = re.search(r"nl\s+-ba\s+([^\s|]+)\s*(?:\||$)", raw)
+            if path_match:
+                path = path_match.group(1)
+                if path not in {"sed", "nl"}:
+                    return f"读取文件: {path} (第{start}-{end}行, 共{line_count}行)"
+
+        head_tail_match = re.search(r"\b(head|tail)\s+-n\s+(\d+)\s+([^\s|]+)", raw)
+        if head_tail_match:
+            n = int(head_tail_match.group(2))
+            path = head_tail_match.group(3)
+            action = "读取文件头部" if head_tail_match.group(1) == "head" else "读取文件尾部"
+            return f"{action}: {path} ({n}行)"
+
+        cat_match = re.search(r"\bcat\s+([^\s|]+)", raw)
+        if cat_match:
+            return f"读取文件: {cat_match.group(1)}"
+
+        try:
+            parts = shlex.split(raw)
+        except ValueError:
+            parts = []
+        if parts and parts[0] in {"ls", "find"}:
+            target = next((p for p in parts[1:] if not p.startswith("-")), ".")
+            return f"查看目录: {target}"
+        if parts and parts[0] == "rg":
+            target = next((p for p in reversed(parts[1:]) if not p.startswith("-")), None)
+            if target and target not in {"."}:
+                return f"搜索内容: {target}"
+            return "搜索内容"
+
+        return f"运行命令: {compact}"
+
+    @classmethod
+    def _describe_patch_stats(cls, patch_text: str) -> Optional[str]:
+        if "*** Begin Patch" not in patch_text:
+            return None
+        files: list[str] = []
+        added = 0
+        removed = 0
+        for raw in patch_text.splitlines():
+            line = raw.strip("\n")
+            if line.startswith("*** Update File: "):
+                files.append(line.replace("*** Update File: ", "", 1).strip())
+                continue
+            if line.startswith("*** Add File: "):
+                files.append(line.replace("*** Add File: ", "", 1).strip())
+                continue
+            if line.startswith("*** Delete File: "):
+                files.append(line.replace("*** Delete File: ", "", 1).strip())
+                continue
+            if line.startswith("+") and not line.startswith("+++"):
+                added += 1
+            elif line.startswith("-") and not line.startswith("---"):
+                removed += 1
+        if not files:
+            return None
+        unique_files = list(dict.fromkeys(files))
+        shown = ", ".join(unique_files[:3])
+        if len(unique_files) > 3:
+            shown += f" 等{len(unique_files)}个文件"
+        return f"修改文件: {shown} (+{added}/-{removed}行)"
+
+    @classmethod
     def format_stream_event_line(cls, line: str, *, stream_name: str) -> Optional[str]:
         stripped = line.strip()
         if not stripped:
@@ -227,9 +331,17 @@ class CodexService:
         command = cls._find_first_string(payload, keys=("cmd", "command", "shell_command"))
         path = cls._find_first_path(payload)
         pattern = cls._find_first_string(payload, keys=("pattern", "query", "glob", "q"))
+        patch_text = cls._find_first_string(payload, keys=("patch", "diff", "chars", "text", "input"))
+        start_line = cls._find_first_int(payload, keys=("start_line", "from_line", "lineno", "line_start"))
+        end_line = cls._find_first_int(payload, keys=("end_line", "to_line", "line_end"))
 
         if command:
-            return f"运行命令: {cls._compact_text(command)}"
+            return cls._describe_shell_command(command)
+
+        if patch_text:
+            patch_desc = cls._describe_patch_stats(patch_text)
+            if patch_desc:
+                return patch_desc
 
         if any(token in kind for token in ("apply_patch", "edit", "write", "update", "create", "mkdir", "touch")):
             if path:
@@ -243,6 +355,8 @@ class CodexService:
 
         if any(token in kind for token in ("read", "open", "view", "cat")):
             if path:
+                if start_line is not None and end_line is not None and end_line >= start_line:
+                    return f"读取文件: {cls._compact_text(path)} (第{start_line}-{end_line}行, 共{end_line - start_line + 1}行)"
                 return f"读取文件: {cls._compact_text(path)}"
             return "读取文件"
 
