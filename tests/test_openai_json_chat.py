@@ -7,6 +7,8 @@ import pytest
 
 from sla.services import openai_json_chat
 from sla.services.openai_json_chat import chat_with_json_extraction
+from sla.services.openai_json_chat import parse_response
+from sla.services.openai_json_chat import parseResponse
 
 
 def _mock_response(content: str) -> SimpleNamespace:
@@ -106,3 +108,33 @@ def test_chat_with_json_extraction_prefers_chat_method_when_available(
 
     assert parsed_json == {"via": "chat"}
     assert calls == ["chat"]
+
+
+def test_parse_response_returns_thinking_and_data_when_valid_json() -> None:
+    parsed = parse_response('{"thinking":"analyze this","data":{"ok":true}}')
+
+    assert parsed == {"thinking": "analyze this", "data": {"ok": True}}
+
+
+def test_parse_response_returns_text_when_not_json() -> None:
+    parsed = parse_response("<think>private notes</think>\nFinal answer")
+
+    assert parsed == {"thinking": "private notes", "text": "Final answer"}
+
+
+def test_parse_response_extracts_thinking_line_when_not_json() -> None:
+    parsed = parse_response("thinking: plan next step\nvisible text")
+
+    assert parsed == {"thinking": "plan next step", "text": "visible text"}
+
+
+def test_parse_response_handles_invalid_json_without_raising() -> None:
+    parsed = parse_response('{"thinking": "x", }')
+
+    assert parsed == {"thinking": "", "text": '{"thinking": "x", }'}
+
+
+def test_parse_response_js_style_alias_is_supported() -> None:
+    parsed = parseResponse('{"thinking":"t","data":1}')
+
+    assert parsed == {"thinking": "t", "data": 1}

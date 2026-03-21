@@ -11,6 +11,7 @@ except ImportError:  # pragma: no cover - exercised via runtime environments wit
 
 
 THINK_TAG_RE = re.compile(r"<think>(.*?)</think>", flags=re.IGNORECASE | re.DOTALL)
+THINKING_LINE_RE = re.compile(r"(?im)^\s*thinking\s*:\s*(.+)$")
 
 
 def _extract_response_text(response: Any) -> str:
@@ -57,6 +58,42 @@ def _resolve_chat_callable() -> Any:
         return create_method
 
     raise AttributeError("Neither chat.completions.chat nor chat.completions.create is available")
+
+
+def parse_response(response: str) -> dict[str, Any]:
+    if not isinstance(response, str):
+        response = str(response)
+
+    try:
+        payload = json.loads(response)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        payload = None
+
+    if isinstance(payload, dict):
+        thinking = payload.get("thinking")
+        return {
+            "thinking": thinking if isinstance(thinking, str) else "",
+            "data": payload.get("data"),
+        }
+
+    think_segments = [segment.strip() for segment in THINK_TAG_RE.findall(response) if segment.strip()]
+    text_without_think_tags = THINK_TAG_RE.sub("", response)
+
+    thinking_line_matches = [line.strip() for line in THINKING_LINE_RE.findall(text_without_think_tags) if line.strip()]
+    text_without_thinking_lines = THINKING_LINE_RE.sub("", text_without_think_tags)
+
+    thinking_parts = [*think_segments, *thinking_line_matches]
+    thinking = "\n".join(part for part in thinking_parts if part).strip()
+    text = text_without_thinking_lines.strip()
+
+    return {
+        "thinking": thinking,
+        "text": text,
+    }
+
+
+def parseResponse(response: str) -> dict[str, Any]:
+    return parse_response(response)
 
 
 def chat_with_json_extraction(model: str, messages: list, temperature: float = 0.7, **kwargs) -> tuple:
