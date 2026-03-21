@@ -7,8 +7,13 @@ def test_format_stream_event_line_command() -> None:
     line = '{"type":"tool_call","tool_name":"exec_command","arguments":{"cmd":"rg -n TODO src"}}'
     msg = CodexService.format_stream_event_line(line, stream_name="stdout")
     assert msg is not None
-    assert "运行命令:" in msg
-    assert "rg -n TODO src" in msg
+    assert msg == "搜索内容: src"
+
+
+def test_format_stream_event_line_command_with_line_range() -> None:
+    line = '{"type":"tool_call","tool_name":"exec_command","arguments":{"cmd":"nl -ba src/app.py | sed -n \\"10,20p\\""}}'
+    msg = CodexService.format_stream_event_line(line, stream_name="stdout")
+    assert msg == "读取文件: src/app.py (第10-20行, 共11行)"
 
 
 def test_format_stream_event_line_read_file() -> None:
@@ -21,6 +26,13 @@ def test_format_stream_event_line_write_file() -> None:
     line = '{"type":"tool_call","name":"apply_patch","path":"src/main.py"}'
     msg = CodexService.format_stream_event_line(line, stream_name="stdout")
     assert msg == "修改文件: src/main.py"
+
+
+def test_format_stream_event_line_patch_has_line_stats() -> None:
+    patch = "*** Begin Patch\\n*** Update File: src/a.py\\n@@\\n-old\\n+new\\n*** End Patch"
+    line = '{"type":"tool_call","name":"apply_patch","arguments":{"patch":"' + patch + '"}}'
+    msg = CodexService.format_stream_event_line(line, stream_name="stdout")
+    assert msg == "修改文件: src/a.py (+1/-1行)"
 
 
 def test_format_stream_event_line_search() -> None:
