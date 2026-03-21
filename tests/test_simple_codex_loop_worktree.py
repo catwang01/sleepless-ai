@@ -213,6 +213,12 @@ def test_normalize_commit_message_rejects_placeholder_tokens() -> None:
         "feat: summarize staged worktree changes"
     )
     assert module._normalize_commit_message("analysis") is None
+    assert (
+        module._normalize_commit_message(
+            "<think>\nNeed review\n</think>\ncommit: fix(worktree): sanitize llm-generated commit subject"
+        )
+        == "fix(worktree): sanitize llm-generated commit subject"
+    )
 
 
 def test_run_codex_exec_applies_proxy_env(monkeypatch, tmp_path: Path) -> None:
