@@ -88,12 +88,29 @@ def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) ->
         payload = [_worker_result_payload(r) for r in results]
         return json.dumps(payload, ensure_ascii=False, indent=2)
 
+    @function_tool
+    def finalize_worker(worker_id: int, commit_message: str | None = None) -> str:
+        """Commit worker worktree changes and merge them back into the original repository."""
+        try:
+            result = runtime.pool.finalize_worker(worker_id=worker_id, commit_message=commit_message)
+        except Exception as exc:  # noqa: BLE001 - tool should return structured errors
+            return json.dumps(
+                {
+                    "error": str(exc),
+                    "worker_id": worker_id,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        return json.dumps(result, ensure_ascii=False, indent=2)
+
     instructions = runtime.manager_instructions or (
         "You manage a pool of Codex workers.\n"
         "Always use tools for execution.\n"
         "Before dispatching work, call worker_status when session mapping is relevant.\n"
         "For normal tasks, use dispatch_task.\n"
         "Use broadcast_task only when the user explicitly wants all workers to do the same thing.\n"
+        "When a worker implementation is complete, call finalize_worker to commit and merge worktree changes.\n"
         "Every worker result must include session_id; if missing, treat as failure and retry once.\n"
         "Summarize worker outputs and surface command failures clearly."
     )
@@ -102,7 +119,7 @@ def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) ->
         name="Codex Supervisor Agent",
         instructions=instructions,
         model=model,
-        tools=[worker_status, dispatch_task, broadcast_task],
+        tools=[worker_status, dispatch_task, broadcast_task, finalize_worker],
     )
 
 
@@ -135,6 +152,21 @@ def _worker_status_local(runtime: ManagerRuntime) -> str:
     return json.dumps(runtime.pool.status(), ensure_ascii=False, indent=2)
 
 
+def _finalize_worker_local(runtime: ManagerRuntime, worker_id: int, commit_message: str | None) -> str:
+    try:
+        result = runtime.pool.finalize_worker(worker_id=worker_id, commit_message=commit_message)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps(
+            {
+                "error": str(exc),
+                "worker_id": worker_id,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    return json.dumps(result, ensure_ascii=False, indent=2)
+
+
 def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str, model: Optional[str]) -> str:
     instructions = runtime.manager_instructions or (
         "You manage a pool of Codex workers.\n"
@@ -142,6 +174,7 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
         "Before dispatching work, call worker_status when session mapping is relevant.\n"
         "For normal tasks, use dispatch_task.\n"
         "Use broadcast_task only when the user explicitly wants all workers to do the same thing.\n"
+        "When a worker implementation is complete, call finalize_worker to commit and merge worktree changes.\n"
         "Every worker result must include session_id; if missing, treat as failure and retry once.\n"
         "Summarize worker outputs and surface command failures clearly."
     )
@@ -188,6 +221,22 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
                         "timeout_seconds": {"type": "integer", "minimum": 1, "default": 1800},
                     },
                     "required": ["task"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "finalize_worker",
+                "description": "Commit worker worktree changes and merge back to original repository.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "worker_id": {"type": "integer", "minimum": 1},
+                        "commit_message": {"type": ["string", "null"]},
+                    },
+                    "required": ["worker_id"],
                     "additionalProperties": False,
                 },
             },
@@ -252,6 +301,12 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
                     runtime,
                     task=str(args.get("task", "")),
                     timeout_seconds=int(args.get("timeout_seconds", 1800)),
+                )
+            elif name == "finalize_worker":
+                tool_result = _finalize_worker_local(
+                    runtime,
+                    worker_id=int(args.get("worker_id", 0)),
+                    commit_message=args.get("commit_message"),
                 )
             else:
                 tool_result = json.dumps({"error": f"unknown tool: {name}"}, ensure_ascii=False)

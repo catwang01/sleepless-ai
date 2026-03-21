@@ -7,6 +7,7 @@
     model: 'gpt-5.4-mini',
     skip_git_repo_check: true,
     full_auto: true,
+    use_git_worktree: true,
     warmup: false,
     warmup_prompt: 'You are worker {worker_id} managed by a parent supervisor. Reply with exactly: READY-{worker_id}',
     proxy: {

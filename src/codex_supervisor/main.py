@@ -73,6 +73,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Pass --full-auto to Codex commands.",
     )
     parser.add_argument(
+        "--git-worktree",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="If repo_path is a git repo, create per-worker worktree before first codex spawn.",
+    )
+    parser.add_argument(
         "--warmup",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -292,6 +298,7 @@ async def _run(args: argparse.Namespace) -> int:
         args.skip_git_repo_check if args.skip_git_repo_check is not None else config.workers.skip_git_repo_check
     )
     full_auto = args.full_auto if args.full_auto is not None else config.workers.full_auto
+    use_git_worktree = args.git_worktree if args.git_worktree is not None else config.workers.use_git_worktree
     warmup = args.warmup if args.warmup is not None else config.workers.warmup
     warmup_prompt = args.warmup_prompt if args.warmup_prompt is not None else config.workers.warmup_prompt
     task = args.task if args.task is not None else config.task
@@ -324,6 +331,7 @@ async def _run(args: argparse.Namespace) -> int:
         codex_bin=codex_bin,
         model=worker_model,
         full_auto=full_auto,
+        use_git_worktree=use_git_worktree,
         skip_git_repo_check=skip_git_repo_check,
         proxy_env=worker_proxy_env,
         clear_proxy_env=clear_worker_proxy_env,

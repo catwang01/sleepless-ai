@@ -16,6 +16,7 @@ def test_defaults_from_empty_dict() -> None:
     assert cfg.workers.codex_bin == "codex"
     assert cfg.workers.skip_git_repo_check is True
     assert cfg.workers.full_auto is True
+    assert cfg.workers.use_git_worktree is True
     assert cfg.workers.proxy.clear_existing is False
     assert cfg.manager.model_strategy == "round_robin"
     assert cfg.manager.api_style is None

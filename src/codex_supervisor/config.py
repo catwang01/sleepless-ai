@@ -41,6 +41,7 @@ class WorkersConfig(BaseModel):
     model: str | None = None
     skip_git_repo_check: bool = True
     full_auto: bool = True
+    use_git_worktree: bool = True
     warmup: bool = False
     warmup_prompt: str = (
         "You are worker {worker_id} managed by a parent supervisor. "

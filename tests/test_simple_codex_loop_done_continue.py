@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+
+def _load_module():
+    module_path = Path(__file__).resolve().parents[1] / "scripts" / "simple_codex_loop.py"
+    spec = importlib.util.spec_from_file_location("simple_codex_loop_module", module_path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    prompts = iter(["initial task", "follow-up task", "exit"])
+    dispatched_tasks: list[str] = []
+    saved_payload: dict[str, object] = {}
+    decisions = iter(
+        [
+            {"done": True, "next_task": "", "reason": "done once"},
+            {"done": True, "next_task": "", "reason": "done twice"},
+        ]
+    )
+
+    proxy = SimpleNamespace(to_env=lambda: ({}, False))
+    cfg = SimpleNamespace(
+        workers=SimpleNamespace(
+            repo_path=str(tmp_path),
+            codex_bin="codex",
+            model=None,
+            skip_git_repo_check=False,
+            full_auto=False,
+            proxy=proxy,
+        ),
+        manager=SimpleNamespace(
+            models=[],
+            model="gpt-5.4-mini",
+            base_url=None,
+            api_key="test-key",
+            api_key_env=None,
+        ),
+    )
+
+    monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
+    monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
+    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+
+    def _fake_run_codex_exec(**kwargs):
+        dispatched_tasks.append(kwargs["task"])
+        return {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "final_message": "ok",
+            "session_id": "sess_123",
+            "session_id_missing": False,
+            "command": ["codex", "exec"],
+        }
+
+    monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
+    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
+    monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
+
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "--config", "dummy", "--max-rounds", "4"])
+
+    exit_code = module.main()
+
+    assert exit_code == 0
+    assert dispatched_tasks == ["initial task", "follow-up task"]
+    assert saved_payload["status"] == "done"
+

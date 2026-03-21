@@ -317,6 +317,23 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
             print("\nViewer stopped.")
 
 
+def prompt_next_task_after_done() -> str | None:
+    print("\nDone: judge says no further meaningful action.")
+    print("Enter a new task to continue, or type 'exit' to stop.")
+    while True:
+        try:
+            raw = prompt_input("manager> ", profile="manager")
+        except (EOFError, KeyboardInterrupt):
+            return None
+        user_input = raw.strip()
+        if not user_input:
+            print("Empty task. Enter a new task, or type 'exit' to stop.")
+            continue
+        if user_input.lower() in {"exit", "quit", "/exit"}:
+            return None
+        return user_input
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Minimal codex->judge->codex loop.")
     parser.add_argument("--config", default="config.json", help="JSON/JSON5 config path.")
@@ -419,10 +436,14 @@ def main() -> int:
         rounds.append(round_record)
 
         if decision["done"]:
-            print("\nDone: judge says no further meaningful action.")
-            final_status = "done"
-            exit_code = 0
-            break
+            next_goal = prompt_next_task_after_done()
+            if next_goal is None:
+                final_status = "done"
+                exit_code = 0
+                break
+            goal = next_goal
+            current_task = next_goal
+            continue
 
         next_task = decision.get("next_task", "").strip()
         if not next_task:
