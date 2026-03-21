@@ -191,6 +191,24 @@ def test_resolve_resume_session_id_from_top_level_session_in_conversation_log(tm
     assert session_id == "sess_top_level_888"
 
 
+def test_resolve_resume_session_id_returns_none_for_invalid_conversation_log(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "session": {"id": " "},
+                "rounds": [{"session_id": ""}, {"session_id": None}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    session_id = module.resolve_resume_session_id(str(conversation_path))
+
+    assert session_id is None
+
+
 def test_parse_args_defaults_legacy_options_to_run_subcommand() -> None:
     module = _load_module()
 
