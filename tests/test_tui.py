@@ -5,6 +5,7 @@ from sla import tui
 
 def test_append_prompt_history_ignores_empty_entry() -> None:
     tui._PROFILES.clear()
+    tui.configure_prompt_history(tui.DEFAULT_MAX_HISTORY_ENTRIES)
 
     tui.append_prompt_history("manager", "")
 
@@ -13,6 +14,7 @@ def test_append_prompt_history_ignores_empty_entry() -> None:
 
 def test_append_prompt_history_creates_profile_and_appends() -> None:
     tui._PROFILES.clear()
+    tui.configure_prompt_history(tui.DEFAULT_MAX_HISTORY_ENTRIES)
 
     tui.append_prompt_history("manager", "first")
     tui.append_prompt_history("manager", "second")
@@ -23,6 +25,7 @@ def test_append_prompt_history_creates_profile_and_appends() -> None:
 
 def test_prompt_input_uses_profile_history_and_tui_prompt(monkeypatch) -> None:
     tui._PROFILES.clear()
+    tui.configure_prompt_history(tui.DEFAULT_MAX_HISTORY_ENTRIES)
     tui.clear_prompt_statusline()
     captured: dict[str, object] = {}
 
@@ -55,3 +58,30 @@ def test_bottom_toolbar_renders_statusline() -> None:
 
     assert toolbar == [("class:statusline", " [worktree: loop-1] [tokens: 42] ")]
     tui.clear_prompt_statusline()
+
+
+def test_configured_prompt_history_applies_max_length_truncation() -> None:
+    tui._PROFILES.clear()
+    tui.configure_prompt_history(2)
+
+    tui.append_prompt_history("manager", "first")
+    tui.append_prompt_history("manager", "second")
+    tui.append_prompt_history("manager", "third")
+
+    assert tui.get_prompt_history("manager") == ["second", "third"]
+    tui.configure_prompt_history(tui.DEFAULT_MAX_HISTORY_ENTRIES)
+
+
+def test_clear_prompt_history_supports_profile_and_global_clear() -> None:
+    tui._PROFILES.clear()
+    tui.configure_prompt_history(tui.DEFAULT_MAX_HISTORY_ENTRIES)
+    tui.append_prompt_history("manager", "m1")
+    tui.append_prompt_history("task", "t1")
+
+    tui.clear_prompt_history("manager")
+
+    assert tui.get_prompt_history("manager") == []
+    assert tui.get_prompt_history("task") == ["t1"]
+
+    tui.clear_prompt_history()
+    assert tui.get_prompt_history("task") == []
