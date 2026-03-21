@@ -21,6 +21,7 @@ from openai import OpenAI
 
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
+from sla.presentation import TuiConversationRenderer, WebConversationRenderer, build_conversation_view
 from sla.services import CodexService, GitService
 from sla.tui import append_prompt_history, prompt_input
 
@@ -840,11 +841,12 @@ def write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
 def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | None = None) -> None:
     dist_dir = resolve_ui_dist_dir(ui_dist_dir)
     handler_cls = create_conversation_handler(path=path, ui_dist_dir=dist_dir)
+    tui_renderer = TuiConversationRenderer()
     with ThreadingHTTPServer((host, port), handler_cls) as server:
         print(f"\nConversation UI: http://{host}:{port}")
         print(f"Frontend dist dir: {dist_dir}")
         print("Type 'q' to stop viewer.")
-        print("Viewer commands: q, quit, exit")
+        print("Viewer commands: q, quit, exit, tui")
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
@@ -852,8 +854,37 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
                 raw = prompt_input("viewer> ", profile="viewer").strip().lower()
                 if raw in {"q", "quit", "exit"}:
                     break
+                if raw == "tui":
+                    try:
+                        payload = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        print("Failed to load conversation log.")
+                        continue
+                    presentation_data = payload.get("presentation")
+                    if isinstance(presentation_data, dict):
+                        view = build_conversation_view(
+                            created_at=str(presentation_data.get("created_at") or payload.get("created_at") or ""),
+                            repo_path=str(presentation_data.get("repo_path") or payload.get("repo_path") or ""),
+                            goal=str(presentation_data.get("goal") or payload.get("goal") or ""),
+                            status=str(presentation_data.get("status") or payload.get("status") or ""),
+                            max_rounds=int(presentation_data.get("max_rounds") or payload.get("max_rounds") or 0),
+                            codex_token_usage_total=payload.get("codex_token_usage_total") or {},
+                            rounds=payload.get("rounds") or [],
+                        )
+                    else:
+                        view = build_conversation_view(
+                            created_at=str(payload.get("created_at") or ""),
+                            repo_path=str(payload.get("repo_path") or ""),
+                            goal=str(payload.get("goal") or ""),
+                            status=str(payload.get("status") or ""),
+                            max_rounds=int(payload.get("max_rounds") or 0),
+                            codex_token_usage_total=payload.get("codex_token_usage_total") or {},
+                            rounds=payload.get("rounds") or [],
+                        )
+                    print(tui_renderer.render(view))
+                    continue
                 if raw in {"", "help"}:
-                    print("Viewer commands: q, quit, exit")
+                    print("Viewer commands: q, quit, exit, tui")
                     continue
                 print("Unknown command. Use q to stop viewer.")
         except (EOFError, KeyboardInterrupt):
@@ -983,6 +1014,7 @@ def _run_init(args: argparse.Namespace) -> int:
 
 
 def _run_loop(args: argparse.Namespace) -> int:
+    web_renderer = WebConversationRenderer()
     deps = RunLoopDeps(
         load_supervisor_config=load_supervisor_config,
         resolve_commit_message_model=_resolve_commit_message_model,
@@ -999,6 +1031,8 @@ def _run_loop(args: argparse.Namespace) -> int:
         build_round_messages=build_round_messages,
         prompt_next_task_after_done=prompt_next_task_after_done,
         summarize_token_usage=summarize_token_usage,
+        build_conversation_view=build_conversation_view,
+        render_web_conversation=web_renderer.render,
         resolve_conversation_log_path=resolve_conversation_log_path,
         write_conversation_log=write_conversation_log,
         serve_conversation_ui=serve_conversation_ui,
