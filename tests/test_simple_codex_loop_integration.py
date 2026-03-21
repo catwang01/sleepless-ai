@@ -134,3 +134,24 @@ def test_discover_token_usage_picks_nested_usage_payload() -> None:
     usage = module.discover_token_usage(output)
 
     assert usage == {"input_tokens": 8, "output_tokens": 13, "total_tokens": 21}
+
+
+def test_resolve_resume_session_id_from_conversation_log(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "rounds": [
+                    {"session_id": ""},
+                    {"session_id": None},
+                    {"session_id": "sess_latest_789"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    session_id = module.resolve_resume_session_id(str(conversation_path))
+
+    assert session_id == "sess_latest_789"

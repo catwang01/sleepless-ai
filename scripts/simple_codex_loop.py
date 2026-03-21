@@ -159,6 +159,7 @@ def run_codex_exec(
     commit_message_api_key: str | None = None,
     commit_message_base_url: str | None = None,
     commit_message_model: str | None = None,
+    resume_session_id: str | None = None,
 ) -> dict[str, Any]:
     worktree_info: dict[str, Any] | None = None
     run_repo_path = repo_path
@@ -176,7 +177,10 @@ def run_codex_exec(
         cmd.append("--full-auto")
     if codex_model:
         cmd += ["-m", codex_model]
-    cmd.append(task)
+    if resume_session_id:
+        cmd += ["resume", resume_session_id, task]
+    else:
+        cmd.append(task)
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
 
     try:
@@ -611,6 +615,42 @@ def resolve_conversation_log_path(path_text: str, rounds: list[dict[str, Any]]) 
     return path.resolve()
 
 
+def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    rounds = payload.get("rounds")
+    if not isinstance(rounds, list):
+        return None
+
+    for round_record in reversed(rounds):
+        if not isinstance(round_record, dict):
+            continue
+        session_id = round_record.get("session_id")
+        if isinstance(session_id, str) and session_id.strip():
+            return session_id.strip()
+    return None
+
+
+def resolve_resume_session_id(resume_value: str | None) -> str | None:
+    if resume_value is None:
+        return None
+    value = resume_value.strip()
+    if not value:
+        return None
+
+    candidate = Path(value).expanduser()
+    if candidate.exists() and candidate.is_file():
+        resolved = read_latest_session_id_from_conversation_log(candidate)
+        if resolved:
+            return resolved
+        return value
+
+    return value
+
+
 def judge_next_step(
     client: OpenAI,
     judge_model: str,
@@ -741,6 +781,11 @@ def main() -> int:
         default=".sla/sessions",
         help="Path to persist conversation log for visualization. Supports {timestamp} and {session_id} placeholders.",
     )
+    parser.add_argument(
+        "--resume",
+        default=None,
+        help="Resume codex session from session id, or from the latest session_id in a conversation JSON log path.",
+    )
     parser.add_argument("--serve-ui", action="store_true", help="Serve a local UI to visualize the conversation log.")
     parser.add_argument("--ui-host", default="127.0.0.1", help="Host for UI server.")
     parser.add_argument("--ui-port", type=int, default=8765, help="Port for UI server.")
@@ -786,6 +831,14 @@ def main() -> int:
     goal = ""
     current_task = ""
     rounds: list[dict[str, Any]] = []
+    active_session_id = resolve_resume_session_id(args.resume)
+
+    if args.resume and not active_session_id:
+        print("Invalid --resume value. Provide a non-empty session id, or a conversation log with rounds[].session_id.")
+        return 2
+
+    if active_session_id:
+        print(f"Resume session: {active_session_id}")
 
     final_status = "no_task"
     exit_code = 1
@@ -823,7 +876,10 @@ def main() -> int:
                     commit_message_api_key=api_key,
                     commit_message_base_url=base_url,
                     commit_message_model=config.manager.model or "gpt-5.4-mini",
+                    resume_session_id=active_session_id,
                 )
+                if codex_result["session_id"]:
+                    active_session_id = codex_result["session_id"]
                 print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
                 if codex_result["final_message"]:
                     print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
