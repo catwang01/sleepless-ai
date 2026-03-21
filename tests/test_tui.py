@@ -23,6 +23,7 @@ def test_append_prompt_history_creates_profile_and_appends() -> None:
 
 def test_prompt_input_uses_profile_history_and_tui_prompt(monkeypatch) -> None:
     tui._PROFILES.clear()
+    tui.clear_prompt_statusline()
     captured: dict[str, object] = {}
 
     class _FakeSuggest:
@@ -43,4 +44,14 @@ def test_prompt_input_uses_profile_history_and_tui_prompt(monkeypatch) -> None:
     assert captured["history"] is tui._PROFILES["manager"].history
     assert isinstance(captured["auto_suggest"], _FakeSuggest)
     assert captured["mouse_support"] is True
+    assert callable(captured["bottom_toolbar"])
     assert captured["style"] is tui._TUI_STYLE
+
+
+def test_bottom_toolbar_renders_statusline() -> None:
+    tui.set_prompt_statusline("[worktree: loop-1] [tokens: 42]")
+
+    toolbar = tui._build_bottom_toolbar()
+
+    assert toolbar == [("class:statusline", " [worktree: loop-1] [tokens: 42] ")]
+    tui.clear_prompt_statusline()

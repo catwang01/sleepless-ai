@@ -22,7 +22,7 @@ from openai import OpenAI
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
 from sla.services import CodexService, GitService
-from sla.tui import append_prompt_history, prompt_input
+from sla.tui import append_prompt_history, clear_prompt_statusline, prompt_input, set_prompt_statusline
 
 
 JUDGE_SYSTEM_PROMPT = """You are a strict reviewer for a coding worker.
@@ -1003,6 +1003,8 @@ def _run_loop(args: argparse.Namespace) -> int:
         write_conversation_log=write_conversation_log,
         serve_conversation_ui=serve_conversation_ui,
         append_prompt_history=append_prompt_history,
+        set_prompt_statusline=set_prompt_statusline,
+        clear_prompt_statusline=clear_prompt_statusline,
         task_cancelled_history_entry=TASK_CANCELLED_HISTORY_ENTRY,
     )
     return run_loop_command(args, deps)

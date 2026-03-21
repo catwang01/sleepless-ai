@@ -31,7 +31,36 @@ class RunLoopDeps:
     write_conversation_log: Any
     serve_conversation_ui: Any
     append_prompt_history: Any
+    set_prompt_statusline: Any
+    clear_prompt_statusline: Any
     task_cancelled_history_entry: str
+
+
+def _extract_total_tokens(usage: Any) -> int:
+    if not isinstance(usage, dict):
+        return 0
+    total = usage.get("total_tokens")
+    if isinstance(total, int):
+        return total
+    input_tokens = usage.get("input_tokens")
+    output_tokens = usage.get("output_tokens")
+    if isinstance(input_tokens, int) or isinstance(output_tokens, int):
+        return int(input_tokens or 0) + int(output_tokens or 0)
+    return 0
+
+
+def _resolve_statusline_worktree_name(repo_path: Path, worktree_session: dict[str, Any] | None) -> str:
+    if isinstance(worktree_session, dict):
+        path_value = worktree_session.get("path")
+        if isinstance(path_value, str) and path_value.strip():
+            name = Path(path_value).name.strip()
+            if name:
+                return name
+    return repo_path.name
+
+
+def _render_statusline(worktree_name: str, total_tokens: int) -> str:
+    return f"[worktree: {worktree_name}] [tokens: {max(0, total_tokens)}]"
 
 
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
@@ -85,9 +114,15 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     final_status = "no_task"
     exit_code = 1
     worktree_session: dict[str, Any] | None = None
+    statusline_total_tokens = 0
+    statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
+
+    def _refresh_statusline() -> None:
+        deps.set_prompt_statusline(_render_statusline(statusline_worktree_name, statusline_total_tokens))
 
     def _merge_if_requested(trigger: str) -> None:
         nonlocal worktree_session
+        nonlocal statusline_worktree_name
         merge_result = deps.merge_codex_worktree(
             base_repo_path=repo_path,
             worktree_session=worktree_session,
@@ -95,136 +130,145 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         if merge_result.get("merged"):
             print(f"[Worktree] merged by {trigger}: {merge_result.get('merged_branch')}")
             worktree_session = None
+            statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
+            _refresh_statusline()
             return
         if merge_result.get("skipped"):
             print(f"[Worktree] merge skipped by {trigger}: {merge_result.get('reason')}")
             return
         print(f"[Worktree] merge failed by {trigger}: {json.dumps(merge_result, ensure_ascii=False)}")
 
-    while True:
-        task = next_task_seed if next_task_seed is not None else deps.prompt_task()
-        next_task_seed = None
-        if task is None:
-            if not rounds:
-                print("No task provided.")
-                return 2
-            final_status = "stopped_by_user"
-            exit_code = 0
-            break
-        if task.strip() == "/merge":
-            _merge_if_requested("/merge")
-            continue
+    deps.set_prompt_statusline(_render_statusline(statusline_worktree_name, statusline_total_tokens))
+    try:
+        while True:
+            task = next_task_seed if next_task_seed is not None else deps.prompt_task()
+            next_task_seed = None
+            if task is None:
+                if not rounds:
+                    print("No task provided.")
+                    return 2
+                final_status = "stopped_by_user"
+                exit_code = 0
+                break
+            if task.strip() == "/merge":
+                _merge_if_requested("/merge")
+                continue
 
-        goal = task
-        current_task = deps.main_agent_prepare_task(
-            client=client,
-            manager_model=manager_model,
-            user_task=task,
-            goal=goal,
-        )
-        final_status = "max_rounds_reached"
-        exit_code = 1
-        print(f"[Main Agent] task for codex:\n{current_task}")
+            goal = task
+            current_task = deps.main_agent_prepare_task(
+                client=client,
+                manager_model=manager_model,
+                user_task=task,
+                goal=goal,
+            )
+            final_status = "max_rounds_reached"
+            exit_code = 1
+            print(f"[Main Agent] task for codex:\n{current_task}")
 
-        try:
-            for i in range(1, args.max_rounds + 1):
-                print(f"\n[Round {i}] task: {current_task}")
-                codex_result = deps.run_codex_exec(
-                    task=current_task,
-                    repo_path=repo_path,
-                    codex_bin=codex_bin,
-                    codex_model=codex_model,
-                    skip_git_repo_check=skip_git_repo_check,
-                    full_auto=full_auto,
-                    proxy_env=proxy_env,
-                    clear_proxy_env=clear_proxy_env,
-                    use_git_worktree=use_git_worktree,
-                    timeout_seconds=args.codex_timeout_seconds,
-                    commit_message_api_key=api_key,
-                    commit_message_base_url=base_url,
-                    commit_message_model=commit_message_model,
-                    resume_session_id=active_session_id,
-                    worktree_session=worktree_session,
-                )
-                if isinstance(codex_result.get("worktree_session"), dict):
-                    worktree_session = codex_result["worktree_session"]
-                if codex_result["session_id"]:
-                    active_session_id = codex_result["session_id"]
-                print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
-                if codex_result["final_message"]:
-                    print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
-                elif codex_result["stderr"]:
-                    print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
-                activity_summary = codex_result.get("activity_summary") or deps.freeze_activity_summary(deps.new_activity_summary())
-                print(f"[Round {i}] codex actions: {deps.format_activity_summary(activity_summary)}")
-                print(f"[Round {i}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
+            try:
+                for i in range(1, args.max_rounds + 1):
+                    print(f"\n[Round {i}] task: {current_task}")
+                    codex_result = deps.run_codex_exec(
+                        task=current_task,
+                        repo_path=repo_path,
+                        codex_bin=codex_bin,
+                        codex_model=codex_model,
+                        skip_git_repo_check=skip_git_repo_check,
+                        full_auto=full_auto,
+                        proxy_env=proxy_env,
+                        clear_proxy_env=clear_proxy_env,
+                        use_git_worktree=use_git_worktree,
+                        timeout_seconds=args.codex_timeout_seconds,
+                        commit_message_api_key=api_key,
+                        commit_message_base_url=base_url,
+                        commit_message_model=commit_message_model,
+                        resume_session_id=active_session_id,
+                        worktree_session=worktree_session,
+                    )
+                    if isinstance(codex_result.get("worktree_session"), dict):
+                        worktree_session = codex_result["worktree_session"]
+                    if codex_result["session_id"]:
+                        active_session_id = codex_result["session_id"]
+                    statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
+                    statusline_total_tokens += _extract_total_tokens(codex_result.get("token_usage"))
+                    _refresh_statusline()
+                    print(f"[Round {i}] codex returncode: {codex_result['returncode']}")
+                    if codex_result["final_message"]:
+                        print(f"[Round {i}] codex final:\n{codex_result['final_message']}")
+                    elif codex_result["stderr"]:
+                        print(f"[Round {i}] codex stderr tail:\n" + "\n".join(codex_result["stderr"].splitlines()[-20:]))
+                    activity_summary = codex_result.get("activity_summary") or deps.freeze_activity_summary(deps.new_activity_summary())
+                    print(f"[Round {i}] codex actions: {deps.format_activity_summary(activity_summary)}")
+                    print(f"[Round {i}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
 
-                decision = deps.judge_next_step(
-                    client=client,
-                    judge_model=judge_model,
-                    goal=goal,
-                    last_task=current_task,
-                    codex_result=codex_result,
-                )
-                print(f"[Round {i}] judge: {json.dumps(decision, ensure_ascii=False)}")
+                    decision = deps.judge_next_step(
+                        client=client,
+                        judge_model=judge_model,
+                        goal=goal,
+                        last_task=current_task,
+                        codex_result=codex_result,
+                    )
+                    print(f"[Round {i}] judge: {json.dumps(decision, ensure_ascii=False)}")
 
-                round_record = {
-                    "round": len(rounds) + 1,
-                    "task": current_task,
-                    "codex_returncode": codex_result["returncode"],
-                    "session_id": codex_result["session_id"],
-                    "session_id_missing": codex_result["session_id_missing"],
-                    "codex_token_usage": codex_result.get("token_usage"),
-                    "codex_activity_summary": activity_summary,
-                    "codex_final_message": codex_result["final_message"],
-                    "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
-                    "judge_decision": decision,
-                    "messages": deps.build_round_messages(current_task, codex_result, decision),
-                }
-                rounds.append(round_record)
+                    round_record = {
+                        "round": len(rounds) + 1,
+                        "task": current_task,
+                        "codex_returncode": codex_result["returncode"],
+                        "session_id": codex_result["session_id"],
+                        "session_id_missing": codex_result["session_id_missing"],
+                        "codex_token_usage": codex_result.get("token_usage"),
+                        "codex_activity_summary": activity_summary,
+                        "codex_final_message": codex_result["final_message"],
+                        "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
+                        "judge_decision": decision,
+                        "messages": deps.build_round_messages(current_task, codex_result, decision),
+                    }
+                    rounds.append(round_record)
 
-                if bool(decision.get("allow_merge")):
-                    _merge_if_requested("allow_merge")
+                    if bool(decision.get("allow_merge")):
+                        _merge_if_requested("allow_merge")
 
-                if decision["done"]:
-                    while True:
-                        next_goal = deps.prompt_next_task_after_done()
-                        if next_goal is None:
-                            final_status = "done"
-                            exit_code = 0
+                    if decision["done"]:
+                        while True:
+                            next_goal = deps.prompt_next_task_after_done()
+                            if next_goal is None:
+                                final_status = "done"
+                                exit_code = 0
+                                break
+                            if next_goal.strip() == "/merge":
+                                _merge_if_requested("/merge")
+                                continue
+                            goal = next_goal
+                            current_task = deps.main_agent_prepare_task(
+                                client=client,
+                                manager_model=manager_model,
+                                user_task=next_goal,
+                                goal=goal,
+                            )
+                            print(f"[Main Agent] task for codex:\n{current_task}")
                             break
-                        if next_goal.strip() == "/merge":
-                            _merge_if_requested("/merge")
-                            continue
-                        goal = next_goal
-                        current_task = deps.main_agent_prepare_task(
-                            client=client,
-                            manager_model=manager_model,
-                            user_task=next_goal,
-                            goal=goal,
-                        )
-                        print(f"[Main Agent] task for codex:\n{current_task}")
+                        if final_status == "done":
+                            break
+                        continue
+
+                    next_task = decision.get("next_task", "").strip()
+                    if not next_task:
+                        print("\nStop: judge did not provide next_task.")
+                        final_status = "missing_next_task"
+                        exit_code = 1
                         break
-                    if final_status == "done":
-                        break
-                    continue
+                    current_task = next_task
+            except KeyboardInterrupt:
+                deps.append_prompt_history("task", deps.task_cancelled_history_entry)
+                print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
+                continue
 
-                next_task = decision.get("next_task", "").strip()
-                if not next_task:
-                    print("\nStop: judge did not provide next_task.")
-                    final_status = "missing_next_task"
-                    exit_code = 1
-                    break
-                current_task = next_task
-        except KeyboardInterrupt:
-            deps.append_prompt_history("task", deps.task_cancelled_history_entry)
-            print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
-            continue
+            if final_status == "max_rounds_reached":
+                print("\nStop: reached max rounds.")
 
-        if final_status == "max_rounds_reached":
-            print("\nStop: reached max rounds.")
-
-        break
+            break
+    finally:
+        deps.clear_prompt_statusline()
 
     conversation_payload = {
         "created_at": datetime.now(timezone.utc).isoformat(),
