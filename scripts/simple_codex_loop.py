@@ -219,13 +219,20 @@ def discover_session_id(output: str) -> str | None:
 
 def resolve_conversation_log_path(path_text: str, rounds: list[dict[str, Any]]) -> Path:
     session_id = next((r["session_id"] for r in rounds if isinstance(r.get("session_id"), str) and r["session_id"]), None)
+    timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M")
+    filename = f"{timestamp}-{session_id or 'unknown-session'}.json"
     path = Path(path_text)
 
-    if "{session_id}" in path_text:
-        return Path(path_text.replace("{session_id}", session_id or "unknown-session")).resolve()
+    if "{session_id}" in path_text or "{timestamp}" in path_text:
+        return Path(
+            path_text.replace("{session_id}", session_id or "unknown-session").replace("{timestamp}", timestamp)
+        ).resolve()
+
+    if not path.suffix:
+        return (path / filename).resolve()
 
     if path.name == "conversation.json":
-        return path.with_name(f"{session_id or 'unknown-session'}.json").resolve()
+        return path.with_name(filename).resolve()
 
     return path.resolve()
 
@@ -347,8 +354,8 @@ def main() -> int:
     parser.add_argument("--api-key", default=None, help="Optional API key override.")
     parser.add_argument(
         "--conversation-log",
-        default=".codex_loop/{session_id}.json",
-        help="Path to persist conversation log for visualization. Supports {session_id} placeholder.",
+        default=".sla/sessions",
+        help="Path to persist conversation log for visualization. Supports {timestamp} and {session_id} placeholders.",
     )
     parser.add_argument("--serve-ui", action="store_true", help="Serve a local UI to visualize the conversation log.")
     parser.add_argument("--ui-host", default="127.0.0.1", help="Host for UI server.")

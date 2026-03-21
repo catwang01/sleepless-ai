@@ -40,4 +40,4 @@ config.local.json5
 
 # Logs
 *.log
-.codex_loop
+.sla/sessions/

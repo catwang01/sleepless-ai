@@ -165,7 +165,7 @@ The script prints:
 - the UI URL (for example `http://127.0.0.1:8765`)
 - the frontend dist directory being served
 
-By default, the log file is saved as `.codex_loop/<session_id>.json`.
+By default, the log file is saved as `.sla/sessions/<yyyy-MM-dd-HH-mm>-<session-id>.json`.
 You can override with `--conversation-log`, and `{session_id}` placeholder is supported.
 
 When UI server is running, use `viewer>` prompt and enter `q` to stop it.

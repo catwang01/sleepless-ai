@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import importlib.util
+import re
 from pathlib import Path
 
 
@@ -74,7 +75,7 @@ def test_resolve_conversation_log_path_supports_session_placeholder() -> None:
     module = _load_module()
     rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
 
-    path = module.resolve_conversation_log_path(".codex_loop/{session_id}.json", rounds)
+    path = module.resolve_conversation_log_path(".sla/sessions/{session_id}.json", rounds)
 
     assert path.name == "123e4567-e89b-12d3-a456-426614174000.json"
 
@@ -83,16 +84,19 @@ def test_resolve_conversation_log_path_rewrites_legacy_default_name() -> None:
     module = _load_module()
     rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
 
-    path = module.resolve_conversation_log_path(".codex_loop/conversation.json", rounds)
+    path = module.resolve_conversation_log_path(".sla/sessions/conversation.json", rounds)
 
-    assert path.name == "123e4567-e89b-12d3-a456-426614174000.json"
+    assert re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-123e4567-e89b-12d3-a456-426614174000\.json",
+        path.name,
+    )
 
 
 def test_resolve_conversation_log_path_keeps_custom_name_without_placeholder() -> None:
     module = _load_module()
     rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
 
-    path = module.resolve_conversation_log_path(".codex_loop/custom-log.json", rounds)
+    path = module.resolve_conversation_log_path(".sla/sessions/custom-log.json", rounds)
 
     assert path.name == "custom-log.json"
 
@@ -101,9 +105,9 @@ def test_resolve_conversation_log_path_rewrites_legacy_default_name_without_sess
     module = _load_module()
     rounds = [{"session_id": None}, {"session_id_missing": True}]
 
-    path = module.resolve_conversation_log_path(".codex_loop/conversation.json", rounds)
+    path = module.resolve_conversation_log_path(".sla/sessions/conversation.json", rounds)
 
-    assert path.name == "unknown-session.json"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-unknown-session\.json", path.name)
 
 
 def test_discover_session_id_accepts_non_uuid_session_id_fields() -> None:
