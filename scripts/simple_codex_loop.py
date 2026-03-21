@@ -518,14 +518,28 @@ def main() -> int:
 
     manager_models = [m for m in (config.manager.models or []) if m]
     judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
-    base_url = args.base_url if args.base_url is not None else config.manager.base_url
-    api_key = args.api_key if args.api_key is not None else config.manager.api_key
-    if not api_key:
-        api_key_env = config.manager.api_key_env
-        if isinstance(api_key_env, str) and api_key_env:
-            api_key = os.getenv(api_key_env)
-    if not api_key:
-        api_key = os.getenv("OPENAI_API_KEY")
+    manager_cfg = config.manager
+    resolve_base_url = getattr(manager_cfg, "resolve_base_url", None)
+    resolve_api_key = getattr(manager_cfg, "resolve_api_key", None)
+    if args.base_url is not None:
+        base_url = args.base_url
+    elif callable(resolve_base_url):
+        base_url = resolve_base_url(os.environ)
+    else:
+        base_url = manager_cfg.base_url or os.getenv("OPENAI_BASE_URL")
+
+    if args.api_key is not None:
+        api_key = args.api_key
+    elif callable(resolve_api_key):
+        api_key = resolve_api_key(os.environ)
+    else:
+        api_key = manager_cfg.api_key
+        if not api_key:
+            api_key_env = manager_cfg.api_key_env
+            if isinstance(api_key_env, str) and api_key_env:
+                api_key = os.getenv(api_key_env)
+        if not api_key:
+            api_key = os.getenv("OPENAI_API_KEY")
 
     task = args.task or prompt_input("task> ", profile="task").strip()
     if not task:
@@ -536,7 +550,7 @@ def main() -> int:
         print("Missing API key. Provide manager.api_key / manager.api_key_env in config, or --api-key.")
         return 2
 
-    client = OpenAI(api_key=api_key, base_url=base_url or os.getenv("OPENAI_BASE_URL"))
+    client = OpenAI(api_key=api_key, base_url=base_url)
     goal = task
     current_task = task
     rounds: list[dict[str, Any]] = []
