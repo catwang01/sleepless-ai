@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from codex_supervisor import tui
+from sla import tui
 
 
 def test_append_prompt_history_ignores_empty_entry() -> None:

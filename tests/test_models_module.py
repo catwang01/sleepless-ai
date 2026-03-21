@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from codex_supervisor.config import ManagerConfig as ConfigManagerConfig
-from codex_supervisor.config import ProxyConfig as ConfigProxyConfig
-from codex_supervisor.config import SupervisorConfig as ConfigSupervisorConfig
-from codex_supervisor.config import WorkersConfig as ConfigWorkersConfig
-from codex_supervisor.models import ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
+from sla.config import ManagerConfig as ConfigManagerConfig
+from sla.config import ProxyConfig as ConfigProxyConfig
+from sla.config import SupervisorConfig as ConfigSupervisorConfig
+from sla.config import WorkersConfig as ConfigWorkersConfig
+from sla.models import ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
 
 
 def test_models_module_exposes_config_models() -> None:

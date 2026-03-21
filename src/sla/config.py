@@ -5,7 +5,7 @@ from pathlib import Path
 import json5
 from pydantic import ValidationError
 
-from codex_supervisor.models import ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
+from sla.models import ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
 
 
 def load_supervisor_config(path: Path | None) -> SupervisorConfig:
