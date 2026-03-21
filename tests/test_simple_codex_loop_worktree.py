@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import importlib.util
 import subprocess
 from pathlib import Path
@@ -13,6 +14,34 @@ def _load_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class _FakeCodexPopen:
+    def __init__(
+        self,
+        cmd: list[str],
+        *,
+        stdout_text: str,
+        stderr_text: str = "",
+        returncode: int = 0,
+        calls: list[tuple[list[str], Path]] | None = None,
+        cwd: Path | None = None,
+    ) -> None:
+        self._returncode = returncode
+        self.stdout = io.StringIO(stdout_text)
+        self.stderr = io.StringIO(stderr_text)
+        if calls is not None and cwd is not None:
+            calls.append((list(cmd), cwd))
+
+    def wait(self, timeout=None):  # noqa: ANN001
+        return self._returncode
+
+    def kill(self) -> None:
+        self._returncode = 124
+
+    @property
+    def returncode(self) -> int:
+        return self._returncode
 
 
 def test_run_codex_exec_uses_worktree_and_merges(monkeypatch, tmp_path: Path) -> None:
@@ -32,11 +61,6 @@ def test_run_codex_exec_uses_worktree_and_merges(monkeypatch, tmp_path: Path) ->
             worktree_path.mkdir(parents=True, exist_ok=True)
             state["worktree"] = worktree_path
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        if cmd[0] == "fake-codex":
-            out_idx = cmd.index("-o")
-            output_file = Path(cmd[out_idx + 1])
-            output_file.write_text("done", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, 0, stdout="sess_123\n", stderr="")
         if cmd[:3] == ["git", "status", "--porcelain"]:
             return subprocess.CompletedProcess(cmd, 0, stdout=" M src/app.py\n", stderr="")
         if cmd[:3] == ["git", "add", "-A"]:
@@ -50,6 +74,13 @@ def test_run_codex_exec_uses_worktree_and_merges(monkeypatch, tmp_path: Path) ->
         raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        del stdout, stderr, text, bufsize, env
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text="sess_123\n", calls=calls, cwd=Path(cwd))
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
 
     result = module.run_codex_exec(
         task="ship feature",
@@ -84,11 +115,6 @@ def test_run_codex_exec_worktree_no_changes_skips_commit_and_merge(monkeypatch, 
             worktree_path = Path(cmd[5])
             worktree_path.mkdir(parents=True, exist_ok=True)
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        if cmd[0] == "fake-codex":
-            out_idx = cmd.index("-o")
-            output_file = Path(cmd[out_idx + 1])
-            output_file.write_text("done", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, 0, stdout="sess_123\n", stderr="")
         if cmd[:3] == ["git", "status", "--porcelain"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:3] == ["git", "worktree", "remove"]:
@@ -98,6 +124,13 @@ def test_run_codex_exec_worktree_no_changes_skips_commit_and_merge(monkeypatch, 
         raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        del stdout, stderr, text, bufsize, env
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text="sess_123\n")
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
 
     result = module.run_codex_exec(
         task="ship feature",
@@ -129,11 +162,6 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
             worktree_path = Path(cmd[5])
             worktree_path.mkdir(parents=True, exist_ok=True)
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        if cmd[0] == "fake-codex":
-            out_idx = cmd.index("-o")
-            output_file = Path(cmd[out_idx + 1])
-            output_file.write_text("done", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, 0, stdout="sess_123\n", stderr="")
         if cmd[:3] == ["git", "status", "--porcelain"]:
             return subprocess.CompletedProcess(cmd, 0, stdout=" M src/app.py\n", stderr="")
         if cmd[:3] == ["git", "add", "-A"]:
@@ -148,6 +176,13 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
         raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        del stdout, stderr, text, bufsize, env
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text="sess_123\n")
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(
         module,
         "_generate_commit_message_from_staged_diff",
@@ -177,18 +212,20 @@ def test_run_codex_exec_applies_proxy_env(monkeypatch, tmp_path: Path) -> None:
     seen_env: dict[str, str] = {}
 
     def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
-        if cmd[0] == "fake-codex":
-            assert env is not None
-            seen_env.update(env)
-            out_idx = cmd.index("-o")
-            output_file = Path(cmd[out_idx + 1])
-            output_file.write_text("done", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, 0, stdout="sess_123\n", stderr="")
         if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
             return subprocess.CompletedProcess(cmd, 0, stdout="false\n", stderr="")
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        del stdout, stderr, text, bufsize
+        assert env is not None
+        seen_env.update(env)
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text="sess_123\n")
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
     monkeypatch.setenv("HTTPS_PROXY", "http://from-parent:8001")
     monkeypatch.setenv("https_proxy", "http://from-parent:8001")
 
@@ -215,17 +252,20 @@ def test_run_codex_exec_uses_resume_session_id(monkeypatch, tmp_path: Path) -> N
 
     def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
         nonlocal seen_cmd
-        if cmd[0] == "fake-codex":
-            seen_cmd = list(cmd)
-            out_idx = cmd.index("-o")
-            output_file = Path(cmd[out_idx + 1])
-            output_file.write_text("done", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, 0, stdout="sess_new\n", stderr="")
         if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
             return subprocess.CompletedProcess(cmd, 0, stdout="false\n", stderr="")
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        nonlocal seen_cmd
+        del stdout, stderr, text, bufsize, env
+        seen_cmd = list(cmd)
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text="sess_new\n")
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
 
     result = module.run_codex_exec(
         task="continue task",
