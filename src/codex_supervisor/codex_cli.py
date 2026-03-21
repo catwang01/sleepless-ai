@@ -8,8 +8,8 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Lock
-from typing import Optional
+from threading import Lock, Thread
+from typing import Optional, TextIO
 
 from openai import OpenAI
 
@@ -96,22 +96,12 @@ class CodexWorker:
 
             try:
                 env = self._build_subprocess_env()
-                proc = subprocess.run(
+                returncode, stdout, stderr = self._run_codex_process(
                     cmd,
                     cwd=self.repo_path,
-                    check=False,
-                    capture_output=True,
-                    text=True,
                     timeout=timeout_seconds,
                     env=env,
                 )
-                returncode = proc.returncode
-                stdout = proc.stdout
-                stderr = proc.stderr
-            except subprocess.TimeoutExpired as exc:
-                returncode = 124
-                stdout = self._as_text(exc.stdout)
-                stderr = self._as_text(exc.stderr) + f"\nTimed out after {timeout_seconds}s"
             finally:
                 final_message = ""
                 if output_file.exists():
@@ -123,6 +113,7 @@ class CodexWorker:
             if discovered:
                 self.session_id = discovered
             token_usage = self._discover_token_usage(combined)
+            stderr = self._sanitize_codex_stderr(stderr=stderr, returncode=returncode, final_message=final_message)
 
             return WorkerRunResult(
                 worker_id=self.worker_id,
@@ -136,6 +127,56 @@ class CodexWorker:
                 session_id_missing=self.session_id is None,
                 token_usage=token_usage,
             )
+
+    @staticmethod
+    def _run_codex_process(
+        cmd: list[str],
+        *,
+        cwd: Path,
+        timeout: int,
+        env: dict[str, str],
+    ) -> tuple[int, str, str]:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+        stdout_chunks: list[str] = []
+        stderr_chunks: list[str] = []
+
+        def _drain(stream: Optional[TextIO], chunks: list[str]) -> None:
+            if stream is None:
+                return
+            while True:
+                line = stream.readline()
+                if line == "":
+                    break
+                chunks.append(line)
+
+        out_thread = Thread(target=_drain, args=(proc.stdout, stdout_chunks), daemon=True)
+        err_thread = Thread(target=_drain, args=(proc.stderr, stderr_chunks), daemon=True)
+        out_thread.start()
+        err_thread.start()
+
+        returncode: int
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            returncode = 124
+            stderr_chunks.append(f"\nTimed out after {timeout}s")
+        finally:
+            out_thread.join(timeout=1)
+            err_thread.join(timeout=1)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+        return returncode, "".join(stdout_chunks), "".join(stderr_chunks)
 
     def _build_subprocess_env(self) -> dict[str, str]:
         env = dict(os.environ)
@@ -323,6 +364,16 @@ class CodexWorker:
         if isinstance(value, bytes):
             return value.decode("utf-8", errors="replace")
         return value or ""
+
+    @staticmethod
+    def _sanitize_codex_stderr(*, stderr: str, returncode: int, final_message: str) -> str:
+        if not stderr:
+            return ""
+        lowered = stderr.lower()
+        has_transport_marker = "unexpectedcontenttype" in lowered or "channel closed" in lowered
+        if has_transport_marker and returncode == 0 and final_message.strip():
+            return ""
+        return stderr
 
     def _discover_session_id(self, output: str) -> Optional[str]:
         for line in output.splitlines():
