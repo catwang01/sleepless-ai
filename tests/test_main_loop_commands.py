@@ -45,6 +45,15 @@ def test_read_user_prompt_backslash_continuation_can_cancel(monkeypatch: pytest.
     assert payload is None
 
 
+def test_print_message_block_shows_role_and_dividers(capsys: pytest.CaptureFixture[str]) -> None:
+    main_module._print_message_block("user", "hello\nworld")
+
+    out = capsys.readouterr().out
+    assert "[user]" in out
+    assert "hello\nworld" in out
+    assert out.count("=") >= 20
+
+
 @pytest.mark.asyncio
 async def test_run_manager_turn_interruptible_supports_q(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_run_manager_turn(_runtime, _user_input: str) -> str:

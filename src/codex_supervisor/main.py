@@ -15,6 +15,16 @@ from .manager_agent import ManagerRuntime, run_manager_turn
 from .tui import prompt_input
 
 
+def _print_message_block(role: str, message: str) -> None:
+    header = f"[{role}]"
+    line = "=" * max(28, len(header) + 8)
+    print(line)
+    print(header)
+    print(line)
+    print(message)
+    print(line)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="codex-supervisor",
@@ -392,8 +402,9 @@ async def _run(args: argparse.Namespace) -> int:
         )
 
     if task:
+        _print_message_block("user", task)
         response = await run_manager_turn(runtime, task)
-        print(f"[main agent]\n{response}")
+        _print_message_block("main agent", response)
         return 0
 
     print("Interactive manager mode. Type '/help' for commands.")
@@ -405,6 +416,7 @@ async def _run(args: argparse.Namespace) -> int:
         if user_input is None:
             continue
 
+        _print_message_block("user", user_input)
         print("Running manager turn. Type /stop or /q to interrupt, /wait to keep waiting.")
         was_interrupted, turn_response = await _run_manager_turn_interruptible(runtime, user_input)
         if was_interrupted:
@@ -414,7 +426,7 @@ async def _run(args: argparse.Namespace) -> int:
         last_prompt = user_input
         if turn_response is None:
             continue
-        print(f"[main agent]\n{turn_response}")
+        _print_message_block("main agent", turn_response)
     return 0
 
 
