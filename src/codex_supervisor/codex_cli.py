@@ -84,18 +84,15 @@ class CodexWorker:
             with tempfile.NamedTemporaryFile(delete=False) as fh:
                 output_file = Path(fh.name)
 
-            cmd: list[str] = [self.codex_bin, "exec", "--json", "-o", str(output_file)]
-            if self.model:
-                cmd += ["-m", self.model]
-            if self.full_auto:
-                cmd.append("--full-auto")
-            if self.skip_git_repo_check:
-                cmd.append("--skip-git-repo-check")
-
-            if self.session_id:
-                cmd += ["resume", self.session_id, prompt]
-            else:
-                cmd.append(prompt)
+            cmd = self._codex_service.build_exec_command(
+                codex_bin=self.codex_bin,
+                output_file=output_file,
+                prompt=prompt,
+                model=self.model,
+                full_auto=self.full_auto,
+                skip_git_repo_check=self.skip_git_repo_check,
+                resume_session_id=self.session_id,
+            )
             self.spawned = True
 
             try:

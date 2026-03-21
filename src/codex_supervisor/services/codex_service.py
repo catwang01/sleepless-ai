@@ -41,6 +41,30 @@ class CodexService:
         env.update(proxy_env)
         return env
 
+    @staticmethod
+    def build_exec_command(
+        *,
+        codex_bin: str,
+        output_file: Path,
+        prompt: str,
+        model: str | None,
+        full_auto: bool,
+        skip_git_repo_check: bool,
+        resume_session_id: str | None,
+    ) -> list[str]:
+        cmd: list[str] = [codex_bin, "exec", "--json", "-o", str(output_file)]
+        if skip_git_repo_check:
+            cmd.append("--skip-git-repo-check")
+        if full_auto:
+            cmd.append("--full-auto")
+        if model:
+            cmd += ["-m", model]
+        if resume_session_id:
+            cmd += ["resume", resume_session_id, prompt]
+        else:
+            cmd.append(prompt)
+        return cmd
+
     def run_exec_once(
         self,
         cmd: list[str],
