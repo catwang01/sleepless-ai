@@ -3,7 +3,7 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "codex-supervisor"
+name = "sla"
 version = "0.1.0"
 description = "A manager agent that maintains multiple Codex worker sessions."
 readme = "README.md"
@@ -23,7 +23,7 @@ dev = [
 ]
 
 [project.scripts]
-sla = "codex_supervisor.simple_codex_loop:sla"
+sla = "sla.simple_codex_loop:sla"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

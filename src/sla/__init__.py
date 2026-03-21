@@ -1,4 +1,4 @@
-"""Codex supervisor package."""
+"""SLA package."""
 
 __all__ = [
     "config",

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from codex_supervisor.config import SupervisorConfig, load_supervisor_config
+from sla.config import SupervisorConfig, load_supervisor_config
 
 
 def test_defaults_from_empty_dict() -> None:

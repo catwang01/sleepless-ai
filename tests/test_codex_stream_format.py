@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from codex_supervisor.services import CodexService
+from sla.services import CodexService
 
 
 def test_format_stream_event_line_command() -> None:

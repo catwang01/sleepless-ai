@@ -19,10 +19,10 @@ from urllib.parse import urlparse
 
 from openai import OpenAI
 
-from codex_supervisor.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
-from codex_supervisor.config import load_supervisor_config
-from codex_supervisor.services import CodexService, GitService
-from codex_supervisor.tui import append_prompt_history, prompt_input
+from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
+from sla.config import load_supervisor_config
+from sla.services import CodexService, GitService
+from sla.tui import append_prompt_history, prompt_input
 
 
 JUDGE_SYSTEM_PROMPT = """You are a strict reviewer for a coding worker.
@@ -384,7 +384,7 @@ def _prepare_codex_worktree(repo_path: Path) -> dict[str, str]:
     ts = int(time.time() * 1000)
     source_branch = _current_branch(repo_path)
     branch = f"codex-loop-{ts}"
-    worktree_root = repo_path / ".codex_supervisor_worktrees"
+    worktree_root = repo_path / ".sla_worktrees"
     worktree_root.mkdir(parents=True, exist_ok=True)
     worktree_path = worktree_root / f"loop-{ts}"
 
