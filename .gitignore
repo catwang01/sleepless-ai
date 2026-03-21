@@ -40,4 +40,4 @@ config.local.json5
 
 # Logs
 *.log
-.sla/sessions/
+.sla
