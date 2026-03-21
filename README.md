@@ -37,6 +37,12 @@ Run with JSON / JSON5 config:
 sla run --config .sla/config.json
 ```
 
+Equivalent module invocation from terminal:
+
+```bash
+python -m codex_supervisor.simple_codex_loop run --config .sla/config.json
+```
+
 You can also use JSON5 (comments, trailing commas, single quotes):
 
 ```bash
