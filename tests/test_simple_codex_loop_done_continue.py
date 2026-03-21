@@ -109,6 +109,7 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert saved_payload["presentation"]["rounds"][0]["messages"][0]["content"] == "initial task"
     assert first_round["codex_token_usage"] == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
+    assert saved_payload["session"] == {"id": "sess_123", "missing": False}
 
 
 def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, tmp_path: Path) -> None:
@@ -172,6 +173,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     assert history_entries == [("task", module.TASK_CANCELLED_HISTORY_ENTRY)]
     assert saved_payload["status"] == "done"
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11}
+    assert saved_payload["session"] == {"id": "sess_123", "missing": False}
 
 
 def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Path) -> None:
