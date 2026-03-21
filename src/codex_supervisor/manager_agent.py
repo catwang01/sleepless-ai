@@ -4,12 +4,20 @@ import json
 import os
 from asyncio import to_thread
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
-from agents import Agent, Runner, function_tool
 from openai import OpenAI
 
 from .codex_cli import CodexWorkerPool
+
+try:
+    from agents import Agent, Runner, function_tool
+except ModuleNotFoundError:  # pragma: no cover - exercised in minimal test envs
+    Agent = Any  # type: ignore[assignment]
+    Runner = None  # type: ignore[assignment]
+
+    def function_tool(fn):  # type: ignore[no-redef]
+        return fn
 
 
 @dataclass
@@ -32,6 +40,21 @@ class ManagerRuntime:
         return models[idx]
 
 
+def _worker_result_payload(result: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "worker_id": result.worker_id,
+        "session_id": result.session_id,
+        "session_id_missing": result.session_id_missing,
+        "returncode": result.returncode,
+        "final_message": result.final_message,
+        "stderr_tail": result.stderr.splitlines()[-20:],
+    }
+    if result.session_id_missing:
+        payload["error"] = "missing_session_id"
+        payload["likely_cause"] = "worker output did not include a discoverable session id"
+    return payload
+
+
 def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) -> Agent:
     @function_tool
     def worker_status() -> str:
@@ -52,13 +75,7 @@ def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) ->
                 ensure_ascii=False,
                 indent=2,
             )
-        payload: dict[str, Any] = {
-            "worker_id": result.worker_id,
-            "session_id": result.session_id,
-            "returncode": result.returncode,
-            "final_message": result.final_message,
-            "stderr_tail": result.stderr.splitlines()[-20:],
-        }
+        payload = _worker_result_payload(result)
         return json.dumps(payload, ensure_ascii=False, indent=2)
 
     @function_tool
@@ -68,16 +85,7 @@ def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) ->
             results = runtime.pool.broadcast(task=task, timeout_seconds=timeout_seconds)
         except Exception as exc:  # noqa: BLE001 - tool should return structured errors
             return json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2)
-        payload = [
-            {
-                "worker_id": r.worker_id,
-                "session_id": r.session_id,
-                "returncode": r.returncode,
-                "final_message": r.final_message,
-                "stderr_tail": r.stderr.splitlines()[-20:],
-            }
-            for r in results
-        ]
+        payload = [_worker_result_payload(r) for r in results]
         return json.dumps(payload, ensure_ascii=False, indent=2)
 
     instructions = runtime.manager_instructions or (
@@ -86,6 +94,7 @@ def build_manager_agent(runtime: ManagerRuntime, model: Optional[str] = None) ->
         "Before dispatching work, call worker_status when session mapping is relevant.\n"
         "For normal tasks, use dispatch_task.\n"
         "Use broadcast_task only when the user explicitly wants all workers to do the same thing.\n"
+        "Every worker result must include session_id; if missing, treat as failure and retry once.\n"
         "Summarize worker outputs and surface command failures clearly."
     )
 
@@ -109,13 +118,7 @@ def _dispatch_task_local(runtime: ManagerRuntime, task: str, worker_id: int | No
             ensure_ascii=False,
             indent=2,
         )
-    payload: dict[str, Any] = {
-        "worker_id": result.worker_id,
-        "session_id": result.session_id,
-        "returncode": result.returncode,
-        "final_message": result.final_message,
-        "stderr_tail": result.stderr.splitlines()[-20:],
-    }
+    payload = _worker_result_payload(result)
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -124,16 +127,7 @@ def _broadcast_task_local(runtime: ManagerRuntime, task: str, timeout_seconds: i
         results = runtime.pool.broadcast(task=task, timeout_seconds=timeout_seconds)
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2)
-    payload = [
-        {
-            "worker_id": r.worker_id,
-            "session_id": r.session_id,
-            "returncode": r.returncode,
-            "final_message": r.final_message,
-            "stderr_tail": r.stderr.splitlines()[-20:],
-        }
-        for r in results
-    ]
+    payload = [_worker_result_payload(r) for r in results]
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -148,13 +142,15 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
         "Before dispatching work, call worker_status when session mapping is relevant.\n"
         "For normal tasks, use dispatch_task.\n"
         "Use broadcast_task only when the user explicitly wants all workers to do the same thing.\n"
+        "Every worker result must include session_id; if missing, treat as failure and retry once.\n"
         "Summarize worker outputs and surface command failures clearly."
     )
     client = OpenAI(
         api_key=os.environ.get("OPENAI_API_KEY"),
         base_url=os.environ.get("OPENAI_BASE_URL"),
     )
-    tools = [
+    chosen_model = model or runtime.next_model() or "gpt-5.4-mini"
+    tools: list[dict[str, Any]] = [
         {
             "type": "function",
             "function": {
@@ -203,9 +199,9 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
     ]
     for _ in range(8):
         resp = client.chat.completions.create(
-            model=model,
-            messages=messages,
-            tools=tools,
+            model=chosen_model,
+            messages=cast(Any, messages),
+            tools=cast(Any, tools),
             tool_choice="auto",
         )
         msg = resp.choices[0].message
@@ -225,8 +221,18 @@ def _run_manager_turn_chat_completions(runtime: ManagerRuntime, user_input: str,
         )
 
         for tc in tool_calls:
-            name = tc.function.name
-            raw_args = tc.function.arguments or "{}"
+            fn = getattr(tc, "function", None)
+            if fn is None:
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": json.dumps({"error": "unsupported tool call type"}, ensure_ascii=False),
+                    }
+                )
+                continue
+            name = fn.name
+            raw_args = fn.arguments or "{}"
             try:
                 args = json.loads(raw_args)
             except json.JSONDecodeError:
@@ -266,6 +272,8 @@ async def run_manager_turn(runtime: ManagerRuntime, user_input: str) -> str:
     if not models:
         if runtime.api_style == "chat_completions":
             return await to_thread(_run_manager_turn_chat_completions, runtime, user_input, None)
+        if Runner is None:
+            raise RuntimeError("openai-agents package is required when manager.api_style='responses'")
         agent = build_manager_agent(runtime, model=None)
         result = await Runner.run(agent, user_input)
         return str(result.final_output)
@@ -282,6 +290,8 @@ async def run_manager_turn(runtime: ManagerRuntime, user_input: str) -> str:
         try:
             if runtime.api_style == "chat_completions":
                 return await to_thread(_run_manager_turn_chat_completions, runtime, user_input, model)
+            if Runner is None:
+                raise RuntimeError("openai-agents package is required when manager.api_style='responses'")
             agent = build_manager_agent(runtime, model=model)
             result = await Runner.run(agent, user_input)
             return str(result.final_output)

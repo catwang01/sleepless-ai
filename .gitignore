@@ -21,6 +21,8 @@ env/
 # Build artifacts
 build/
 dist/
+frontend/node_modules/
+frontend/dist/
 pip-wheel-metadata/
 
 # IDE / Editor
@@ -38,3 +40,4 @@ config.local.json5
 
 # Logs
 *.log
+.codex_loop

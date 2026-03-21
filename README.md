@@ -113,12 +113,17 @@ Interactive manager session:
 codex-supervisor --workers 3
 ```
 
+During a running manager turn, you can control it from the `turn>` prompt:
+- `/wait` keep waiting for completion
+- `/stop` or `/q` interrupt current turn and return to `manager>` prompt
+
 Examples in interactive mode:
 
 ```text
 manager> show current worker status
 manager> send worker 2 to write unit tests for src/foo.py
 manager> ask all workers to produce three alternative refactor plans
+manager> /add include edge cases and update tests
 ```
 
 CLI overrides config when both are provided, for example:
@@ -132,4 +137,32 @@ codex-supervisor --config config.example.json --manager-model gpt-5.4-mini --wor
 - By default, commands include `--skip-git-repo-check` and `--full-auto`.
 - Warmup is disabled by default. The manager enters the main loop first, then workers are spawned lazily on the first dispatched user task.
 - If you want eager startup sessions, set `workers.warmup: true`.
-- If Codex fails to return a session id in output, the worker will keep running but cannot guarantee sticky resume behavior across restarts.
+- Worker tool output always includes `session_id` and `session_id_missing`. Treat `session_id_missing: true` as a worker failure signal.
+
+## Conversation UI (React + Vite)
+
+The loop script can serve a standalone React frontend (not inline HTML) that reads data from `/api/conversation`.
+
+Build frontend once:
+
+```bash
+cd frontend
+npm install
+npm run build
+```
+
+Run loop and serve UI:
+
+```bash
+python scripts/simple_codex_loop.py --config config.json --serve-ui
+```
+
+The script prints:
+- the saved conversation log path on disk
+- the UI URL (for example `http://127.0.0.1:8765`)
+- the frontend dist directory being served
+
+By default, the log file is saved as `.codex_loop/<session_id>.json`.
+You can override with `--conversation-log`, and `{session_id}` placeholder is supported.
+
+When UI server is running, use `viewer>` prompt and enter `q` to stop it.

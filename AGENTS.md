@@ -17,4 +17,5 @@ Execution policy:
 Output policy:
 1. Lead with result summary.
 2. Include a per-worker status section.
-3. End with next actions if the task is incomplete.
+3. Every worker status entry must include `session_id` (or explicitly mark it missing).
+4. End with next actions if the task is incomplete.

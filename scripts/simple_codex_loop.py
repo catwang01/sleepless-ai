@@ -3,20 +3,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import mimetypes
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import threading
+from datetime import datetime, timezone
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from openai import OpenAI
 
 try:
     from codex_supervisor.config import load_supervisor_config
+    from codex_supervisor.tui import prompt_input
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from codex_supervisor.config import load_supervisor_config
+    from codex_supervisor.tui import prompt_input
 
 
 JUDGE_SYSTEM_PROMPT = """You are a strict reviewer for a coding worker.
@@ -39,6 +48,78 @@ Rules:
 - do not include markdown.
 """
 
+UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
+)
+
+def resolve_ui_dist_dir(ui_dist_dir: Path | None = None) -> Path:
+    if ui_dist_dir is not None:
+        return ui_dist_dir.resolve()
+    return (Path(__file__).resolve().parents[1] / "frontend" / "dist").resolve()
+
+
+def resolve_conversation_ui_response(
+    request_path: str,
+    conversation_path: Path,
+    ui_dist_dir: Path,
+) -> tuple[int, str, bytes]:
+    index_path = ui_dist_dir / "index.html"
+
+    if request_path == "/api/conversation":
+        if not conversation_path.exists():
+            return HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"conversation log not found"
+        try:
+            payload = json.loads(conversation_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return HTTPStatus.INTERNAL_SERVER_ERROR, "text/plain; charset=utf-8", b"conversation log is invalid JSON"
+        body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        return HTTPStatus.OK, "application/json; charset=utf-8", body
+
+    if not index_path.exists():
+        return (
+            HTTPStatus.NOT_FOUND,
+            "text/plain; charset=utf-8",
+            b"frontend build not found. Run: cd frontend && npm install && npm run build",
+        )
+
+    if request_path in ("/", ""):
+        return HTTPStatus.OK, "text/html; charset=utf-8", index_path.read_bytes()
+
+    static_candidate = (ui_dist_dir / request_path.lstrip("/")).resolve()
+    if static_candidate.exists() and static_candidate.is_file() and static_candidate.is_relative_to(ui_dist_dir):
+        mime, _ = mimetypes.guess_type(static_candidate.name)
+        content_type = f"{mime}; charset=utf-8" if mime and mime.startswith("text/") else (mime or "application/octet-stream")
+        return HTTPStatus.OK, content_type, static_candidate.read_bytes()
+
+    return HTTPStatus.OK, "text/html; charset=utf-8", index_path.read_bytes()
+
+
+def create_conversation_handler(path: Path, ui_dist_dir: Path):
+    conversation_path = path.resolve()
+    static_root = ui_dist_dir.resolve()
+
+    class ConversationHandler(BaseHTTPRequestHandler):
+        def _send_response(self, status: int, content_type: str, body: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: ANN401
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            request_path = urlparse(self.path).path
+            status, content_type, body = resolve_conversation_ui_response(
+                request_path=request_path,
+                conversation_path=conversation_path,
+                ui_dist_dir=static_root,
+            )
+            self._send_response(status=status, content_type=content_type, body=body)
+
+    return ConversationHandler
+
 
 def run_codex_exec(
     task: str,
@@ -53,7 +134,7 @@ def run_codex_exec(
     with tempfile.NamedTemporaryFile(delete=False) as fh:
         output_file = Path(fh.name)
 
-    cmd = [codex_bin, "exec", "-o", str(output_file)]
+    cmd = [codex_bin, "exec", "--json", "-o", str(output_file)]
     if skip_git_repo_check:
         cmd.append("--skip-git-repo-check")
     if full_auto:
@@ -90,13 +171,63 @@ def run_codex_exec(
         final_message = output_file.read_text(encoding="utf-8").strip()
         output_file.unlink(missing_ok=True)
 
+    combined_output = "\n".join([proc.stdout, proc.stderr, final_message])
+    session_id = discover_session_id(combined_output)
+
     return {
         "returncode": proc.returncode,
         "stdout": proc.stdout,
         "stderr": proc.stderr,
         "final_message": final_message,
+        "session_id": session_id,
+        "session_id_missing": session_id is None,
         "command": cmd,
     }
+
+
+def discover_session_id(output: str) -> str | None:
+    for line in output.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+
+        if line.startswith("{"):
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                payload = None
+            if isinstance(payload, dict):
+                for key in ("session_id", "conversation_id", "thread_id"):
+                    value = payload.get(key)
+                    if isinstance(value, str) and value.strip():
+                        return value
+                session = payload.get("session")
+                if isinstance(session, dict):
+                    sid = session.get("id")
+                    if isinstance(sid, str) and sid.strip():
+                        return sid
+                value = payload.get("id")
+                if isinstance(value, str) and UUID_RE.fullmatch(value):
+                    return value
+
+        match = UUID_RE.search(line)
+        if match:
+            return match.group(0)
+
+    return None
+
+
+def resolve_conversation_log_path(path_text: str, rounds: list[dict[str, Any]]) -> Path:
+    session_id = next((r["session_id"] for r in rounds if isinstance(r.get("session_id"), str) and r["session_id"]), None)
+    path = Path(path_text)
+
+    if "{session_id}" in path_text:
+        return Path(path_text.replace("{session_id}", session_id or "unknown-session")).resolve()
+
+    if path.name == "conversation.json":
+        return path.with_name(f"{session_id or 'unknown-session'}.json").resolve()
+
+    return path.resolve()
 
 
 def judge_next_step(
@@ -154,6 +285,38 @@ def judge_next_step(
     return data
 
 
+def write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | None = None) -> None:
+    dist_dir = resolve_ui_dist_dir(ui_dist_dir)
+    handler_cls = create_conversation_handler(path=path, ui_dist_dir=dist_dir)
+    with ThreadingHTTPServer((host, port), handler_cls) as server:
+        print(f"\nConversation UI: http://{host}:{port}")
+        print(f"Frontend dist dir: {dist_dir}")
+        print("Type 'q' to stop viewer.")
+        print("Viewer commands: q, quit, exit")
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            while True:
+                raw = prompt_input("viewer> ", profile="viewer").strip().lower()
+                if raw in {"q", "quit", "exit", "/exit"}:
+                    break
+                if raw in {"", "help", "/help"}:
+                    print("Viewer commands: q, quit, exit")
+                    continue
+                print("Unknown command. Use q to stop viewer.")
+        except (EOFError, KeyboardInterrupt):
+            pass
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+            print("\nViewer stopped.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Minimal codex->judge->codex loop.")
     parser.add_argument("--config", default="config.json", help="JSON/JSON5 config path.")
@@ -165,6 +328,19 @@ def main() -> int:
     parser.add_argument("--max-rounds", type=int, default=8, help="Max loop rounds.")
     parser.add_argument("--base-url", default=None, help="Optional OpenAI-compatible base URL.")
     parser.add_argument("--api-key", default=None, help="Optional API key override.")
+    parser.add_argument(
+        "--conversation-log",
+        default=".codex_loop/{session_id}.json",
+        help="Path to persist conversation log for visualization. Supports {session_id} placeholder.",
+    )
+    parser.add_argument("--serve-ui", action="store_true", help="Serve a local UI to visualize the conversation log.")
+    parser.add_argument("--ui-host", default="127.0.0.1", help="Host for UI server.")
+    parser.add_argument("--ui-port", type=int, default=8765, help="Port for UI server.")
+    parser.add_argument(
+        "--ui-dist-dir",
+        default=None,
+        help="Optional path to built React frontend dist directory (default: frontend/dist).",
+    )
     args = parser.parse_args()
     config = load_supervisor_config(Path(args.config) if args.config else None)
 
@@ -175,9 +351,8 @@ def main() -> int:
     full_auto = config.workers.full_auto
     proxy_env, clear_proxy_env = config.workers.proxy.to_env()
 
-    judge_model = args.judge_model or (
-        (config.manager.models or [None])[0] or config.manager.model or "gpt-5.4-mini"
-    )
+    manager_models = [m for m in (config.manager.models or []) if m]
+    judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
     base_url = args.base_url if args.base_url is not None else config.manager.base_url
     api_key = args.api_key if args.api_key is not None else config.manager.api_key
     if not api_key:
@@ -187,7 +362,7 @@ def main() -> int:
     if not api_key:
         api_key = os.getenv("OPENAI_API_KEY")
 
-    task = args.task or input("task> ").strip()
+    task = args.task or prompt_input("task> ", profile="task").strip()
     if not task:
         print("Empty task.")
         return 2
@@ -199,6 +374,10 @@ def main() -> int:
     client = OpenAI(api_key=api_key, base_url=base_url or os.getenv("OPENAI_BASE_URL"))
     goal = task
     current_task = task
+    rounds: list[dict[str, Any]] = []
+
+    final_status = "max_rounds_reached"
+    exit_code = 1
 
     for i in range(1, args.max_rounds + 1):
         print(f"\n[Round {i}] task: {current_task}")
@@ -227,18 +406,57 @@ def main() -> int:
         )
         print(f"[Round {i}] judge: {json.dumps(decision, ensure_ascii=False)}")
 
+        round_record = {
+            "round": i,
+            "task": current_task,
+            "codex_returncode": codex_result["returncode"],
+            "session_id": codex_result["session_id"],
+            "session_id_missing": codex_result["session_id_missing"],
+            "codex_final_message": codex_result["final_message"],
+            "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
+            "judge_decision": decision,
+        }
+        rounds.append(round_record)
+
         if decision["done"]:
             print("\nDone: judge says no further meaningful action.")
-            return 0
+            final_status = "done"
+            exit_code = 0
+            break
 
         next_task = decision.get("next_task", "").strip()
         if not next_task:
             print("\nStop: judge did not provide next_task.")
-            return 1
+            final_status = "missing_next_task"
+            exit_code = 1
+            break
         current_task = next_task
 
-    print("\nStop: reached max rounds.")
-    return 1
+    if final_status == "max_rounds_reached":
+        print("\nStop: reached max rounds.")
+
+    conversation_payload = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "repo_path": str(repo_path),
+        "goal": goal,
+        "status": final_status,
+        "max_rounds": args.max_rounds,
+        "rounds": rounds,
+    }
+    conversation_log_path = resolve_conversation_log_path(path_text=args.conversation_log, rounds=rounds)
+    write_conversation_log(conversation_log_path, conversation_payload)
+    print(f"Conversation log written to: {conversation_log_path}")
+    print(f"Conversation JSON endpoint (when UI is running): /api/conversation")
+
+    if args.serve_ui:
+        serve_conversation_ui(
+            path=conversation_log_path,
+            host=args.ui_host,
+            port=args.ui_port,
+            ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
+        )
+
+    return exit_code
 
 
 if __name__ == "__main__":

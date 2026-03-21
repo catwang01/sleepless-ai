@@ -26,6 +26,7 @@ class WorkerRunResult:
     stderr: str
     final_message: str
     session_id: Optional[str]
+    session_id_missing: bool
 
 
 class CodexWorker:
@@ -101,15 +102,15 @@ class CodexWorker:
                 stderr = proc.stderr
             except subprocess.TimeoutExpired as exc:
                 returncode = 124
-                stdout = exc.stdout or ""
-                stderr = (exc.stderr or "") + f"\nTimed out after {timeout_seconds}s"
+                stdout = self._as_text(exc.stdout)
+                stderr = self._as_text(exc.stderr) + f"\nTimed out after {timeout_seconds}s"
             finally:
                 final_message = ""
                 if output_file.exists():
                     final_message = output_file.read_text(encoding="utf-8").strip()
                     output_file.unlink(missing_ok=True)
 
-            combined = "\n".join([stdout, stderr])
+            combined = "\n".join([stdout, stderr, final_message])
             discovered = self._discover_session_id(combined)
             if discovered:
                 self.session_id = discovered
@@ -123,7 +124,14 @@ class CodexWorker:
                 stderr=stderr,
                 final_message=final_message,
                 session_id=self.session_id,
+                session_id_missing=self.session_id is None,
             )
+
+    @staticmethod
+    def _as_text(value: str | bytes | None) -> str:
+        if isinstance(value, bytes):
+            return value.decode("utf-8", errors="replace")
+        return value or ""
 
     def _discover_session_id(self, output: str) -> Optional[str]:
         for line in output.splitlines():

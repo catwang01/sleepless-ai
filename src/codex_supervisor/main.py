@@ -4,11 +4,15 @@ import argparse
 import asyncio
 import json
 import os
+import subprocess
+import tempfile
 from pathlib import Path
+from typing import Optional
 
 from .codex_cli import CodexWorkerPool
 from .config import SupervisorConfig, load_supervisor_config
 from .manager_agent import ManagerRuntime, run_manager_turn
+from .tui import prompt_input
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -94,6 +98,165 @@ def _load_agents_prompt(path: Path | None) -> str | None:
 
 def _build_worker_proxy_env(config: SupervisorConfig) -> tuple[dict[str, str], bool]:
     return config.workers.proxy.to_env()
+
+
+def _open_editor(initial_text: str) -> Optional[str]:
+    editor = os.getenv("EDITOR")
+    if not editor:
+        return None
+
+    tmp_file: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8", suffix=".md") as fh:
+            fh.write(initial_text)
+            tmp_file = Path(fh.name)
+
+        proc = subprocess.run([editor, str(tmp_file)], check=False)
+        if proc.returncode != 0:
+            print(f"Editor exited with code {proc.returncode}.")
+            return None
+
+        edited = tmp_file.read_text(encoding="utf-8").strip()
+        return edited or None
+    except OSError as exc:
+        print(f"Failed to open editor '{editor}': {exc}")
+        return None
+    finally:
+        if tmp_file is not None:
+            tmp_file.unlink(missing_ok=True)
+
+
+def _read_multiline_prompt(seed: str | None = None) -> Optional[str]:
+    print("Multiline mode. Enter lines, then type '.send' to submit.")
+    print("Commands: .send, .cancel, .clear, .show")
+    lines = seed.splitlines() if seed else []
+    if lines:
+        print(f"Seeded with previous prompt ({len(lines)} lines).")
+    while True:
+        try:
+            line = prompt_input("... ", profile="multiline")
+        except EOFError:
+            print()
+            return None
+        except KeyboardInterrupt:
+            print("\nCancelled multiline input.")
+            return None
+
+        cmd = line.strip()
+        if cmd == ".send":
+            text = "\n".join(lines).strip()
+            return text or None
+        if cmd == ".cancel":
+            return None
+        if cmd == ".clear":
+            lines = []
+            print("Cleared.")
+            continue
+        if cmd == ".show":
+            if not lines:
+                print("(empty)")
+            else:
+                print("\n--- prompt preview ---")
+                print("\n".join(lines))
+                print("--- end preview ---")
+            continue
+        lines.append(line)
+
+
+def _read_user_prompt(last_prompt: str | None) -> tuple[str, Optional[str]]:
+    while True:
+        try:
+            raw = prompt_input("manager> ", profile="manager")
+        except EOFError:
+            print()
+            return "exit", None
+        except KeyboardInterrupt:
+            print("\nUse /exit to quit. Current input cancelled.")
+            continue
+
+        user_input = raw.strip()
+        if not user_input:
+            continue
+
+        if user_input.lower() in {"exit", "quit", "/exit"}:
+            return "exit", None
+        if user_input in {"/help", "help"}:
+            print("Commands:")
+            print("  /help       Show help")
+            print("  /exit       Quit")
+            print("  /retry      Resend previous prompt")
+            print("  /add TEXT   Append TEXT to previous prompt and submit")
+            print("  /multiline  Enter multiline prompt editor")
+            print("  /edit       Open $EDITOR to edit prompt")
+            continue
+        if user_input == "/retry":
+            if not last_prompt:
+                print("No previous prompt to retry.")
+                continue
+            return "submit", last_prompt
+        if user_input == "/multiline":
+            edited = _read_multiline_prompt(seed=last_prompt)
+            if edited:
+                return "submit", edited
+            continue
+        if user_input == "/edit":
+            edited = _open_editor(last_prompt or "")
+            if edited:
+                return "submit", edited
+            print("No prompt submitted from editor.")
+            continue
+        lowered = user_input.lower()
+        if lowered.startswith("/add ") or lowered.startswith("add "):
+            parts = user_input.split(maxsplit=1)
+            addition = parts[1].strip() if len(parts) > 1 else ""
+            if not addition:
+                print("Usage: /add TEXT")
+                continue
+            if last_prompt:
+                return "submit", f"{last_prompt}\n{addition}"
+            return "submit", addition
+        if lowered in {"/add", "add"}:
+            print("Usage: /add TEXT")
+            continue
+
+        return "submit", user_input
+
+
+async def _run_manager_turn_interruptible(runtime: ManagerRuntime, user_input: str) -> tuple[bool, Optional[str]]:
+    task = asyncio.create_task(run_manager_turn(runtime, user_input))
+    try:
+        while True:
+            input_task = asyncio.create_task(asyncio.to_thread(prompt_input, "turn> ", "turn"))
+            done, pending = await asyncio.wait({task, input_task}, return_when=asyncio.FIRST_COMPLETED)
+
+            if task in done:
+                input_task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                return False, await task
+
+            try:
+                raw = input_task.result()
+            except EOFError:
+                raw = "/wait"
+            cmd = raw.strip().lower()
+            if cmd in {"/stop", "stop", "/cancel", "cancel", "/q", "q", "quit"}:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                return True, None
+            if cmd in {"", "/wait", "wait"}:
+                continue
+            print("Turn still running. Use /wait to continue waiting or /stop (/q) to interrupt.")
+    except KeyboardInterrupt:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return True, None
 
 
 def _resolve_manager_auth(config: SupervisorConfig) -> None:
@@ -197,19 +360,25 @@ async def _run(args: argparse.Namespace) -> int:
         print(response)
         return 0
 
-    print("Interactive manager mode. Type 'exit' to quit.")
+    print("Interactive manager mode. Type '/help' for commands.")
+    last_prompt: str | None = None
     while True:
-        try:
-            user_input = input("manager> ").strip()
-        except EOFError:
-            print()
+        action, user_input = _read_user_prompt(last_prompt=last_prompt)
+        if action == "exit":
             break
-        if not user_input:
+        if user_input is None:
             continue
-        if user_input.lower() in {"exit", "quit"}:
-            break
-        response = await run_manager_turn(runtime, user_input)
-        print(response)
+
+        print("Running manager turn. Type /stop or /q to interrupt, /wait to keep waiting.")
+        was_interrupted, turn_response = await _run_manager_turn_interruptible(runtime, user_input)
+        if was_interrupted:
+            print("Interrupted current manager turn. Back to prompt.")
+            continue
+
+        last_prompt = user_input
+        if turn_response is None:
+            continue
+        print(turn_response)
     return 0
 
 

@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import json
+import importlib.util
+from pathlib import Path
+
+
+def _load_module():
+    module_path = Path(__file__).resolve().parents[1] / "scripts" / "simple_codex_loop.py"
+    spec = importlib.util.spec_from_file_location("simple_codex_loop_module", module_path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_conversation_ui_serves_api_and_static_assets(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "goal": "ship feature",
+                "status": "done",
+                "rounds": [{"round": 1, "task": "do work", "codex_returncode": 0}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html><body><div id='root'></div></body></html>", encoding="utf-8")
+    (assets_dir / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+    status, content_type, body = module.resolve_conversation_ui_response(
+        request_path="/api/conversation",
+        conversation_path=conversation_path,
+        ui_dist_dir=dist_dir,
+    )
+    assert status == 200
+    assert content_type.startswith("application/json")
+    payload = json.loads(body.decode("utf-8"))
+    assert payload["goal"] == "ship feature"
+
+    status, _, body = module.resolve_conversation_ui_response(
+        request_path="/",
+        conversation_path=conversation_path,
+        ui_dist_dir=dist_dir,
+    )
+    assert status == 200
+    assert "<div id='root'></div>" in body.decode("utf-8")
+
+    status, _, body = module.resolve_conversation_ui_response(
+        request_path="/assets/app.js",
+        conversation_path=conversation_path,
+        ui_dist_dir=dist_dir,
+    )
+    assert status == 200
+    assert "console.log('ok');" in body.decode("utf-8")
+
+    status, _, body = module.resolve_conversation_ui_response(
+        request_path="/rounds/1",
+        conversation_path=conversation_path,
+        ui_dist_dir=dist_dir,
+    )
+    assert status == 200
+    assert "<div id='root'></div>" in body.decode("utf-8")
+
+
+def test_resolve_conversation_log_path_supports_session_placeholder() -> None:
+    module = _load_module()
+    rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
+
+    path = module.resolve_conversation_log_path(".codex_loop/{session_id}.json", rounds)
+
+    assert path.name == "123e4567-e89b-12d3-a456-426614174000.json"
+
+
+def test_resolve_conversation_log_path_rewrites_legacy_default_name() -> None:
+    module = _load_module()
+    rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
+
+    path = module.resolve_conversation_log_path(".codex_loop/conversation.json", rounds)
+
+    assert path.name == "123e4567-e89b-12d3-a456-426614174000.json"
+
+
+def test_resolve_conversation_log_path_keeps_custom_name_without_placeholder() -> None:
+    module = _load_module()
+    rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
+
+    path = module.resolve_conversation_log_path(".codex_loop/custom-log.json", rounds)
+
+    assert path.name == "custom-log.json"
+
+
+def test_resolve_conversation_log_path_rewrites_legacy_default_name_without_session() -> None:
+    module = _load_module()
+    rounds = [{"session_id": None}, {"session_id_missing": True}]
+
+    path = module.resolve_conversation_log_path(".codex_loop/conversation.json", rounds)
+
+    assert path.name == "unknown-session.json"
+
+
+def test_discover_session_id_accepts_non_uuid_session_id_fields() -> None:
+    module = _load_module()
+    output = '\n'.join([
+        '{"type":"event","session_id":"sess_abc123"}',
+        '{"type":"event","session":{"id":"sess_nested_456"}}',
+    ])
+
+    session_id = module.discover_session_id(output)
+
+    assert session_id == "sess_abc123"
