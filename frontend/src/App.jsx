@@ -96,30 +96,32 @@ function App() {
   return (
     <div className="page">
       <header className="top">
-        <div className="top-title-row">
-          <h1>Codex Loop Conversation Viewer</h1>
+        <div className="top-inner">
+          <div className="top-title-row">
+            <h1>Codex Loop Conversation Viewer</h1>
+          </div>
+          <div className="meta-grid">
+            <p>
+              <span>Repo</span>
+              {data?.repo_path ?? '-'}
+            </p>
+            <p>
+              <span>Created</span>
+              {formatDate(data?.created_at)}
+            </p>
+            <p>
+              <span>Status</span>
+              {statusText}
+            </p>
+          </div>
+          <div className="toolbar">
+            <p className="loop-indicator">Current: {loopLabel}</p>
+            <button type="button" className="toggle-loop" onClick={toggleLoopMode}>
+              Switch Loop
+            </button>
+          </div>
+          <p className="hint">Press Ctrl to switch subagent/mainagent loop.</p>
         </div>
-        <div className="meta-grid">
-          <p>
-            <span>Repo</span>
-            {data?.repo_path ?? '-'}
-          </p>
-          <p>
-            <span>Created</span>
-            {formatDate(data?.created_at)}
-          </p>
-          <p>
-            <span>Status</span>
-            {statusText}
-          </p>
-        </div>
-        <div className="toolbar">
-          <p className="loop-indicator">Current: {loopLabel}</p>
-          <button type="button" className="toggle-loop" onClick={toggleLoopMode}>
-            Switch Loop
-          </button>
-        </div>
-        <p className="hint">Press Ctrl to switch subagent/mainagent loop.</p>
       </header>
 
       <main className="container">
