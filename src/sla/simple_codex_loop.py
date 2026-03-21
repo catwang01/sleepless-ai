@@ -243,12 +243,15 @@ def run_codex_exec(
     resume_session_id: str | None = None,
     worktree_session: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    worktree_info: dict[str, Any] | None = worktree_session
+    worktree_info = _resolve_active_worktree_session(worktree_session)
     run_repo_path = repo_path
     worktree_initialized = False
     if use_git_worktree and _is_git_repo(repo_path):
-        if worktree_info is None:
+        session_changed = _worktree_session_changed(worktree_info, resume_session_id=resume_session_id)
+        if worktree_info is None or session_changed:
             worktree_info = _prepare_codex_worktree(repo_path)
+            if resume_session_id:
+                worktree_info["session_id"] = resume_session_id
             worktree_initialized = True
         run_repo_path = Path(worktree_info["path"])
 
@@ -313,6 +316,9 @@ def run_codex_exec(
         "activity_summary": _freeze_activity_summary(activity),
     }
     if worktree_info is not None:
+        resolved_session_id = session_id or resume_session_id
+        if resolved_session_id:
+            worktree_info["session_id"] = resolved_session_id
         commit_result = _commit_codex_worktree_changes(
             worktree_path=Path(worktree_info["path"]),
             branch=worktree_info["branch"],
@@ -325,6 +331,32 @@ def run_codex_exec(
         result["worktree"] = commit_result
         result["worktree_session"] = worktree_info
     return result
+
+
+def _resolve_active_worktree_session(worktree_session: dict[str, Any] | None) -> dict[str, Any] | None:
+    if worktree_session is None:
+        return None
+    path_value = worktree_session.get("path")
+    branch = worktree_session.get("branch")
+    if not isinstance(path_value, str) or not path_value.strip():
+        return None
+    if not isinstance(branch, str) or not branch.strip():
+        return None
+    worktree_path = Path(path_value)
+    if not worktree_path.exists() or not worktree_path.is_dir():
+        return None
+    return worktree_session
+
+
+def _worktree_session_changed(worktree_session: dict[str, Any] | None, *, resume_session_id: str | None) -> bool:
+    if not resume_session_id:
+        return False
+    if worktree_session is None:
+        return False
+    existing_session_id = worktree_session.get("session_id")
+    if not isinstance(existing_session_id, str) or not existing_session_id.strip():
+        return False
+    return existing_session_id.strip() != resume_session_id.strip()
 
 
 def _build_codex_subprocess_env(proxy_env: dict[str, str], clear_proxy_env: bool) -> dict[str, str]:

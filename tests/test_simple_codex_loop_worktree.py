@@ -205,6 +205,111 @@ def test_run_codex_exec_worktree_uses_generated_commit_message(monkeypatch, tmp_
     assert commit_messages == ["feat: summarize staged worktree changes"]
 
 
+def test_run_codex_exec_reuses_existing_worktree_session_when_valid(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    existing_worktree = tmp_path / ".sla_worktrees" / "loop-existing"
+    existing_worktree.mkdir(parents=True, exist_ok=True)
+    calls: list[tuple[list[str], Path]] = []
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        cwd_path = Path(cwd) if cwd is not None else tmp_path
+        calls.append((list(cmd), cwd_path))
+        if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="true\n", stderr="")
+        if cmd[:3] == ["git", "worktree", "add"]:
+            raise AssertionError("should not re-create worktree when existing session is valid")
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    codex_cwds: list[Path] = []
+
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        del stdout, stderr, text, bufsize, env
+        codex_cwds.append(Path(cwd))
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text="sess_keep\n")
+
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
+
+    result = module.run_codex_exec(
+        task="continue task",
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        codex_model=None,
+        skip_git_repo_check=False,
+        full_auto=False,
+        proxy_env={},
+        clear_proxy_env=False,
+        use_git_worktree=True,
+        resume_session_id="sess_keep",
+        worktree_session={"path": str(existing_worktree), "branch": "codex-loop-existing", "session_id": "sess_keep"},
+    )
+
+    assert codex_cwds == [existing_worktree]
+    assert result["worktree"]["initialized"] is False
+    assert result["worktree_session"]["path"] == str(existing_worktree)
+
+
+def test_run_codex_exec_reinitializes_worktree_when_session_changed(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    existing_worktree = tmp_path / ".sla_worktrees" / "loop-existing"
+    existing_worktree.mkdir(parents=True, exist_ok=True)
+    state: dict[str, Path] = {}
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        cwd_path = Path(cwd) if cwd is not None else tmp_path
+        if cmd[:2] == ["git", "rev-parse"] and "--is-inside-work-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="true\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:3] == ["git", "worktree", "add"]:
+            worktree_path = Path(cmd[5])
+            worktree_path.mkdir(parents=True, exist_ok=True)
+            state["new_worktree"] = worktree_path
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    codex_cwds: list[Path] = []
+
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):  # noqa: ANN001
+        del stdout, stderr, text, bufsize, env
+        codex_cwds.append(Path(cwd))
+        out_idx = cmd.index("-o")
+        output_file = Path(cmd[out_idx + 1])
+        output_file.write_text("done", encoding="utf-8")
+        return _FakeCodexPopen(cmd, stdout_text="sess_new\n")
+
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
+
+    result = module.run_codex_exec(
+        task="continue task",
+        repo_path=tmp_path,
+        codex_bin="fake-codex",
+        codex_model=None,
+        skip_git_repo_check=False,
+        full_auto=False,
+        proxy_env={},
+        clear_proxy_env=False,
+        use_git_worktree=True,
+        resume_session_id="sess_new",
+        worktree_session={"path": str(existing_worktree), "branch": "codex-loop-existing", "session_id": "sess_old"},
+    )
+
+    assert result["worktree"]["initialized"] is True
+    assert state["new_worktree"] != existing_worktree
+    assert codex_cwds == [state["new_worktree"]]
+    assert result["worktree_session"]["session_id"] == "sess_new"
+
+
 def test_merge_codex_worktree_merges_and_removes(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     worktree_path = tmp_path / ".sla_worktrees" / "loop-1"
