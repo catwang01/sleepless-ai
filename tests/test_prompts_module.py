@@ -23,3 +23,4 @@ def test_subagent_execution_spec_prompt_template_is_loadable() -> None:
     assert rendered.startswith("Execution Spec\n")
     assert "Goal: g" in rendered
     assert "Task: t" in rendered
+    assert "Task Source:" in rendered
