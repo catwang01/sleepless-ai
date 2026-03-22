@@ -111,7 +111,8 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert dispatched_tasks[1] == "follow-up task"
     assert seen_resume_values == [None, "sess_123"]
     assert saved_payload["status"] == "done"
-    assert "rounds" not in saved_payload
+    assert len(saved_payload["rounds"]) == 2
+    assert saved_payload["rounds"][0]["round"] == 1
     assert "presentation" not in saved_payload
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
     assert saved_payload["codex_session_id"] == "sess_123"
@@ -187,7 +188,8 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     assert dispatched_tasks[1] == "retry task"
     assert history_entries == [("task", module.TASK_CANCELLED_HISTORY_ENTRY)]
     assert saved_payload["status"] == "done"
-    assert "rounds" not in saved_payload
+    assert len(saved_payload["rounds"]) == 1
+    assert saved_payload["rounds"][0]["round"] == 1
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11}
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"

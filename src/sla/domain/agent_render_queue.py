@@ -49,6 +49,10 @@ class AgentToRenderMessage(BaseModel):
     channel: Literal["stdout", "stderr"] = "stdout"
 
 
+class AgentRenderObserver(Protocol):
+    def on_event(self, message: AgentToRenderMessage) -> None: ...
+
+
 class AgentRenderQueue(Protocol):
     def push(self, event: RenderToAgentEvent) -> None: ...
 
@@ -61,5 +65,7 @@ class AgentRenderQueue(Protocol):
         *,
         channel: Literal["stdout", "stderr"] = "stdout",
     ) -> None: ...
+
+    def subscribe(self, observer: AgentRenderObserver) -> None: ...
 
     def drain_agent_to_render(self) -> list[AgentToRenderMessage]: ...

@@ -36,6 +36,7 @@ class SessionManager:
         self._write_conversation_log = write_conversation_log or _default_write_conversation_log
         self._conversation_payload: dict[str, Any] | None = None
         self._session_entries: list[dict[str, Any]] = []
+        self._rounds: list[dict[str, Any]] = []
         self._path_session = SessionRef.create(session_id=self._session_id)
         self._worktree_session: dict[str, Any] | None = None
 
@@ -145,8 +146,43 @@ class SessionManager:
             "system_state": self._build_system_state(codex_session_id=codex_session_id),
             "session": session_payload.model_dump(mode="json", exclude_none=True),
             "codex_token_usage_total": {},
+            "rounds": self._rounds,
         }
         self._flush_if_needed()
+
+    @staticmethod
+    def _normalize_round_messages(messages: Any) -> list[dict[str, Any]]:
+        if not isinstance(messages, list):
+            return []
+        normalized: list[dict[str, Any]] = []
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            content = message.get("content")
+            if not isinstance(role, str) or not role.strip():
+                continue
+            payload: dict[str, Any] = {
+                "role": role.strip(),
+                "content": str(content) if content is not None else "[empty]",
+            }
+            timestamp = message.get("timestamp")
+            if isinstance(timestamp, str) and timestamp.strip():
+                payload["timestamp"] = timestamp.strip()
+            normalized.append(payload)
+        return normalized
+
+    def _normalize_round_record(self, round_record: dict[str, Any]) -> dict[str, Any]:
+        round_value = round_record.get("round")
+        round_number = int(round_value) if isinstance(round_value, int) else (len(self._rounds) + 1)
+        returncode_value = round_record.get("codex_returncode")
+        returncode = returncode_value if isinstance(returncode_value, int) else None
+        return {
+            "round": round_number,
+            "message": str(round_record.get("message") or round_record.get("task") or ""),
+            "codex_returncode": returncode,
+            "messages": self._normalize_round_messages(round_record.get("messages")),
+        }
 
     def set_worktree_session(self, worktree_session: dict[str, Any] | None) -> None:
         self._worktree_session = self._normalize_worktree_session(worktree_session)
@@ -342,6 +378,8 @@ class SessionManager:
         self._conversation_payload["status"] = status
         self._conversation_payload["codex_session_id"] = codex_session_id
         self._worktree_session = self._normalize_worktree_session(round_record.get("worktree_session"))
+        self._rounds.append(self._normalize_round_record(round_record))
+        self._conversation_payload["rounds"] = self._rounds
         self._append_round_entries(round_record)
         codex_token_usage_total = self.get_codex_token_usage_total()
         self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total

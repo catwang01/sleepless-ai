@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sla.presentation.conversation import build_conversation_view
 from sla.presentation.renderers import TuiConversationRenderer, WebConversationRenderer
-from sla.presentation.tui.viewer import _rounds_from_session_entries
+from sla.presentation.tui.viewer import _rounds_from_payload, _rounds_from_session_entries
 
 
 def test_rounds_from_session_entries_extracts_round_messages() -> None:
@@ -88,3 +88,50 @@ def test_web_and_tui_renderers_share_same_view() -> None:
     assert "Codex Session: sess_codex_001" in tui_text
     assert "SLA Session: sla_001" in tui_text
     assert "[Round 1] codex rc=0" in tui_text
+
+
+def test_rounds_from_payload_prefers_top_level_rounds() -> None:
+    rounds = _rounds_from_payload(
+        {
+            "rounds": [
+                {
+                    "round": 1,
+                    "codex_returncode": 0,
+                    "messages": [{"role": "user", "content": "task-1"}],
+                }
+            ],
+            "session": {
+                "entries": [
+                    {
+                        "role": "subagent",
+                        "system_state": {"phase": "subagent_message", "round": 2, "codex_returncode": 1},
+                        "nested_dialogues": [{"role": "user", "content": "legacy"}],
+                    }
+                ]
+            },
+        }
+    )
+
+    assert len(rounds) == 1
+    assert rounds[0]["round"] == 1
+    assert rounds[0]["messages"][0]["content"] == "task-1"
+
+
+def test_rounds_from_payload_falls_back_to_session_entries() -> None:
+    rounds = _rounds_from_payload(
+        {
+            "session": {
+                "entries": [
+                    {
+                        "role": "subagent",
+                        "system_state": {"phase": "subagent_message", "round": 3, "codex_returncode": 0},
+                        "nested_dialogues": [{"role": "user", "content": "task-legacy"}],
+                    }
+                ]
+            }
+        }
+    )
+
+    assert len(rounds) == 1
+    assert rounds[0]["round"] == 3
+    assert rounds[0]["messages"][0]["content"] == "task-legacy"

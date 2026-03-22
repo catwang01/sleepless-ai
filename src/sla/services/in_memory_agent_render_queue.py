@@ -3,7 +3,7 @@ from __future__ import annotations
 from queue import Queue
 from typing import Any, Literal
 
-from sla.domain.agent_render_queue import AgentRenderQueue, AgentToRenderMessage, RenderToAgentEvent
+from sla.domain.agent_render_queue import AgentRenderObserver, AgentRenderQueue, AgentToRenderMessage, RenderToAgentEvent
 
 
 class InMemoryAgentRenderQueue(AgentRenderQueue):
@@ -12,6 +12,7 @@ class InMemoryAgentRenderQueue(AgentRenderQueue):
     def __init__(self) -> None:
         self.render_to_agent: Queue[RenderToAgentEvent] = Queue()
         self.agent_to_render: Queue[AgentToRenderMessage] = Queue()
+        self._observers: list[AgentRenderObserver] = []
 
     def push(self, event: RenderToAgentEvent) -> None:
         self.render_to_agent.put(event)
@@ -26,7 +27,13 @@ class InMemoryAgentRenderQueue(AgentRenderQueue):
         *,
         channel: Literal["stdout", "stderr"] = "stdout",
     ) -> None:
-        self.agent_to_render.put(AgentToRenderMessage(event=event, payload=payload or {}, channel=channel))
+        message = AgentToRenderMessage(event=event, payload=payload or {}, channel=channel)
+        self.agent_to_render.put(message)
+        for observer in self._observers:
+            observer.on_event(message)
+
+    def subscribe(self, observer: AgentRenderObserver) -> None:
+        self._observers.append(observer)
 
     def drain_agent_to_render(self) -> list[AgentToRenderMessage]:
         drained: list[AgentToRenderMessage] = []

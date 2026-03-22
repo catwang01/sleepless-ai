@@ -122,6 +122,37 @@ def _rounds_from_session_entries(entries: list[dict[str, Any]]) -> list[dict[str
     return rounds
 
 
+def _rounds_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    rounds_value = payload.get("rounds")
+    if isinstance(rounds_value, list) and rounds_value:
+        rounds: list[dict[str, Any]] = []
+        for index, round_item in enumerate(rounds_value, start=1):
+            if not isinstance(round_item, dict):
+                continue
+            round_value = round_item.get("round")
+            round_number = int(round_value) if isinstance(round_value, int) else index
+            returncode_value = round_item.get("codex_returncode")
+            returncode = returncode_value if isinstance(returncode_value, int) else None
+            messages: list[dict[str, Any]] = []
+            for message in round_item.get("messages") if isinstance(round_item.get("messages"), list) else []:
+                if not isinstance(message, dict):
+                    continue
+                role = message.get("role")
+                content = message.get("content")
+                if isinstance(role, str) and isinstance(content, str):
+                    message_payload = {"role": role, "content": content}
+                    if isinstance(message.get("timestamp"), str) and message["timestamp"].strip():
+                        message_payload["timestamp"] = message["timestamp"].strip()
+                    messages.append(message_payload)
+            rounds.append({"round": round_number, "codex_returncode": returncode, "messages": messages})
+        if rounds:
+            return rounds
+
+    session_payload = payload.get("session") if isinstance(payload.get("session"), dict) else {}
+    entries = session_payload.get("entries") if isinstance(session_payload.get("entries"), list) else []
+    return _rounds_from_session_entries(entries)
+
+
 def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | None = None) -> None:
     dist_dir = resolve_ui_dist_dir(ui_dist_dir)
     handler_cls = create_conversation_handler(path=path, ui_dist_dir=dist_dir)
@@ -145,7 +176,6 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
                         print("Failed to load conversation log.")
                         continue
                     session_payload = payload.get("session") if isinstance(payload.get("session"), dict) else {}
-                    entries = session_payload.get("entries") if isinstance(session_payload.get("entries"), list) else []
                     view = build_conversation_view(
                         created_at=str(payload.get("created_at") or ""),
                         repo_path=str(payload.get("repo_path") or ""),
@@ -161,7 +191,7 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
                         sla_session_id=str(payload.get("sla_session_id") or "") or None,
                         max_rounds=int(payload.get("max_rounds") or 0),
                         codex_token_usage_total=payload.get("codex_token_usage_total") or {},
-                        rounds=_rounds_from_session_entries(entries),
+                        rounds=_rounds_from_payload(payload),
                     )
                     print(tui_renderer.render(view))
                     continue

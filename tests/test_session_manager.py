@@ -60,7 +60,9 @@ def test_session_manager_auto_flushes_conversation_updates(tmp_path: Path) -> No
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["status"] == "done"
     assert payload["codex_session_id"] == "sess_001"
-    assert "rounds" not in payload
+    assert len(payload["rounds"]) == 1
+    assert payload["rounds"][0]["round"] == 1
+    assert payload["rounds"][0]["messages"][0]["role"] == "user"
     assert "presentation" not in payload
     assert payload["session"]["entries"][0]["content"] == "task-1"
     assert payload["session"]["entries"][2]["content"] == "done"

@@ -36,3 +36,18 @@ def test_in_memory_agent_render_queue_uses_single_push_event_entry() -> None:
 
     popped = queue.pop_render_to_agent()
     assert popped == event
+
+
+def test_in_memory_agent_render_queue_notifies_observers_on_emit() -> None:
+    queue = InMemoryAgentRenderQueue()
+    seen: list[tuple[str, dict[str, object]]] = []
+
+    class _Observer:
+        def on_event(self, message) -> None:  # noqa: ANN001
+            seen.append((message.event, message.payload))
+
+    queue.subscribe(_Observer())
+
+    queue.emit_event("round_message", {"round": 1})
+
+    assert seen == [("round_message", {"round": 1})]
