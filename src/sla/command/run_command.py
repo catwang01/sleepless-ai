@@ -7,8 +7,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from sla.model import RuntimeConfig
 from sla.presentation.tui.statusline import _render_statusline, _resolve_statusline_worktree_name
-from sla.services import AgentLoopRunner, AgentRenderQueues, MainAgentLoop, RuntimeConfig, SessionManager
+from sla.services import AgentLoopRunner, AgentRenderQueues, MainAgentLoop, SessionManager
 
 
 class RunLoopDeps(BaseModel):
