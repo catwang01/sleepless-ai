@@ -22,7 +22,7 @@ from openai import OpenAI
 
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
-from sla.presentation import TuiConversationRenderer, WebConversationRenderer, build_conversation_view
+from sla.presentation import TuiConversationRenderer, build_conversation_view
 from sla.services import CodexService, GitService, SessionManager, chat_with_json_extraction
 from sla.tui import append_prompt_history, clear_prompt_statusline, prompt_input, set_prompt_statusline
 
@@ -881,17 +881,6 @@ def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
             session_id = session_payload.get("id")
         if isinstance(session_id, str) and session_id.strip():
             return session_id.strip()
-
-    rounds = payload.get("rounds")
-    if not isinstance(rounds, list):
-        return None
-
-    for round_record in reversed(rounds):
-        if not isinstance(round_record, dict):
-            continue
-        session_id = round_record.get("session_id")
-        if isinstance(session_id, str) and session_id.strip():
-            return session_id.strip()
     return None
 
 
@@ -1108,6 +1097,45 @@ def write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _rounds_from_session_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rounds: list[dict[str, Any]] = []
+    next_round = 1
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("role") != "subagent":
+            continue
+        system_state = entry.get("system_state")
+        if not isinstance(system_state, dict):
+            continue
+        if system_state.get("phase") != "subagent_message":
+            continue
+        round_value = system_state.get("round")
+        round_number = int(round_value) if isinstance(round_value, int) else next_round
+        nested_dialogues = entry.get("nested_dialogues")
+        messages: list[dict[str, Any]] = []
+        if isinstance(nested_dialogues, list):
+            for message in nested_dialogues:
+                if not isinstance(message, dict):
+                    continue
+                role = message.get("role")
+                content = message.get("content")
+                if isinstance(role, str) and isinstance(content, str):
+                    message_payload = {"role": role, "content": content}
+                    if isinstance(message.get("timestamp"), str) and message["timestamp"].strip():
+                        message_payload["timestamp"] = message["timestamp"].strip()
+                    messages.append(message_payload)
+        rounds.append(
+            {
+                "round": round_number,
+                "codex_returncode": system_state.get("codex_returncode") if isinstance(system_state.get("codex_returncode"), int) else None,
+                "messages": messages,
+            }
+        )
+        next_round = round_number + 1
+    return rounds
+
+
 def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | None = None) -> None:
     dist_dir = resolve_ui_dist_dir(ui_dist_dir)
     handler_cls = create_conversation_handler(path=path, ui_dist_dir=dist_dir)
@@ -1130,50 +1158,25 @@ def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | 
                     except (OSError, json.JSONDecodeError):
                         print("Failed to load conversation log.")
                         continue
-                    presentation_data = payload.get("presentation")
                     session_payload = payload.get("session") if isinstance(payload.get("session"), dict) else {}
-                    if isinstance(presentation_data, dict):
-                        view = build_conversation_view(
-                            created_at=str(presentation_data.get("created_at") or payload.get("created_at") or ""),
-                            repo_path=str(presentation_data.get("repo_path") or payload.get("repo_path") or ""),
-                            goal=str(presentation_data.get("goal") or payload.get("goal") or ""),
-                            status=str(presentation_data.get("status") or payload.get("status") or ""),
-                            codex_session_id=str(
-                                presentation_data.get("codex_session_id")
-                                or payload.get("codex_session_id")
-                                or session_payload.get("session_id")
-                                or session_payload.get("id")
-                                or ""
-                            )
-                            or None,
-                            sla_session_id=str(
-                                presentation_data.get("sla_session_id")
-                                or payload.get("sla_session_id")
-                                or ""
-                            )
-                            or None,
-                            max_rounds=int(presentation_data.get("max_rounds") or payload.get("max_rounds") or 0),
-                            codex_token_usage_total=payload.get("codex_token_usage_total") or {},
-                            rounds=payload.get("rounds") or [],
+                    entries = session_payload.get("entries") if isinstance(session_payload.get("entries"), list) else []
+                    view = build_conversation_view(
+                        created_at=str(payload.get("created_at") or ""),
+                        repo_path=str(payload.get("repo_path") or ""),
+                        goal=str(payload.get("goal") or ""),
+                        status=str(payload.get("status") or ""),
+                        codex_session_id=str(
+                            payload.get("codex_session_id")
+                            or session_payload.get("session_id")
+                            or session_payload.get("id")
+                            or ""
                         )
-                    else:
-                        view = build_conversation_view(
-                            created_at=str(payload.get("created_at") or ""),
-                            repo_path=str(payload.get("repo_path") or ""),
-                            goal=str(payload.get("goal") or ""),
-                            status=str(payload.get("status") or ""),
-                            codex_session_id=str(
-                                payload.get("codex_session_id")
-                                or session_payload.get("session_id")
-                                or session_payload.get("id")
-                                or ""
-                            )
-                            or None,
-                            sla_session_id=str(payload.get("sla_session_id") or "") or None,
-                            max_rounds=int(payload.get("max_rounds") or 0),
-                            codex_token_usage_total=payload.get("codex_token_usage_total") or {},
-                            rounds=payload.get("rounds") or [],
-                        )
+                        or None,
+                        sla_session_id=str(payload.get("sla_session_id") or "") or None,
+                        max_rounds=int(payload.get("max_rounds") or 0),
+                        codex_token_usage_total=payload.get("codex_token_usage_total") or {},
+                        rounds=_rounds_from_session_entries(entries),
+                    )
                     print(tui_renderer.render(view))
                     continue
                 if raw in {"", "help"}:
@@ -1301,7 +1304,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     resume_parser.add_argument(
         "resume_target",
-        help="Session id, or path to a conversation JSON log that includes session.id (or legacy rounds[].session_id).",
+        help="Session id, or path to a conversation JSON log that includes session.id.",
     )
     subparsers.add_parser("help", help="Show CLI help information.")
     return parser
@@ -1331,7 +1334,6 @@ def _run_init(args: argparse.Namespace) -> int:
 
 
 def _run_loop(args: argparse.Namespace) -> int:
-    web_renderer = WebConversationRenderer()
     deps = RunLoopDeps(
         load_supervisor_config=load_supervisor_config,
         openai_client_factory=OpenAI,
@@ -1348,9 +1350,6 @@ def _run_loop(args: argparse.Namespace) -> int:
         judge_next_step=judge_next_step,
         build_round_messages=build_round_messages,
         prompt_next_task_after_done=prompt_next_task_after_done,
-        summarize_token_usage=summarize_token_usage,
-        build_conversation_view=build_conversation_view,
-        render_web_conversation=web_renderer.render,
         resolve_conversation_log_path=resolve_conversation_log_path,
         write_conversation_log=write_conversation_log,
         serve_conversation_ui=serve_conversation_ui,

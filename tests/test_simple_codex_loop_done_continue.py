@@ -107,20 +107,12 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert dispatched_tasks == ["initial task", "follow-up task"]
     assert seen_resume_values == [None, "sess_123"]
     assert saved_payload["status"] == "done"
-    first_round = saved_payload["rounds"][0]
-    assert [m["role"] for m in first_round["messages"]] == ["user", "main agent", "main agent"]
-    assert first_round["messages"][0]["content"] == "initial task"
-    assert saved_payload["presentation"]["rounds"][0]["messages"][0]["content"] == "initial task"
-    assert saved_payload["rounds"][1]["session_id"] == "sess_123"
-    assert saved_payload["rounds"][0]["round"] == 1
-    assert saved_payload["rounds"][1]["round"] == 1
-    assert first_round["codex_token_usage"] == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+    assert "rounds" not in saved_payload
+    assert "presentation" not in saved_payload
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
     assert saved_payload["codex_session_id"] == "sess_123"
     assert isinstance(saved_payload["sla_session_id"], str)
     assert saved_payload["sla_session_id"]
-    assert saved_payload["presentation"]["codex_session_id"] == "sess_123"
-    assert saved_payload["presentation"]["sla_session_id"] == saved_payload["sla_session_id"]
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"
     assert saved_payload["session"]["entries"][0]["content"] == "initial task"
@@ -189,7 +181,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     assert dispatched_tasks == ["initial task", "retry task"]
     assert history_entries == [("task", module.TASK_CANCELLED_HISTORY_ENTRY)]
     assert saved_payload["status"] == "done"
-    assert saved_payload["rounds"][0]["round"] == 1
+    assert "rounds" not in saved_payload
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11}
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"

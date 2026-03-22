@@ -1,35 +1,52 @@
 from __future__ import annotations
 
 from sla.presentation import TuiConversationRenderer, WebConversationRenderer, build_conversation_view
+from sla.simple_codex_loop import _rounds_from_session_entries
 
 
-def test_build_conversation_view_normalizes_round_messages() -> None:
-    view = build_conversation_view(
-        created_at="2026-03-21T00:00:00+00:00",
-        repo_path="/tmp/repo",
-        goal="ship feature",
-        status="done",
-        max_rounds=3,
-        codex_token_usage_total={"input_tokens": 2, "output_tokens": 1, "total_tokens": 3},
-        rounds=[
+def test_rounds_from_session_entries_extracts_round_messages() -> None:
+    rounds = _rounds_from_session_entries(
+        [
             {
-                "round": 1,
-                "codex_returncode": 0,
-                "messages": [
+                "role": "subagent",
+                "content": "done",
+                "system_state": {
+                    "phase": "subagent_message",
+                    "round": 1,
+                    "codex_returncode": 0,
+                },
+                "nested_dialogues": [
                     {"role": "user", "content": "task", "timestamp": "2026-03-21T01:00:00+00:00"},
                     {"role": "codex", "content": "done"},
                 ],
             }
-        ],
+        ]
     )
 
-    assert view.goal == "ship feature"
-    assert len(view.rounds) == 1
-    assert view.rounds[0].messages[0].timestamp == "2026-03-21T01:00:00+00:00"
-    assert view.rounds[0].messages[1].role == "codex"
+    assert rounds[0]["round"] == 1
+    assert rounds[0]["messages"][0]["timestamp"] == "2026-03-21T01:00:00+00:00"
+    assert rounds[0]["messages"][1]["role"] == "codex"
 
 
-def test_build_conversation_view_falls_back_when_messages_missing() -> None:
+def test_build_conversation_view_from_session_entries_rounds() -> None:
+    rounds = _rounds_from_session_entries(
+        [
+            {
+                "role": "subagent",
+                "content": "done",
+                "system_state": {
+                    "phase": "subagent_message",
+                    "round": 2,
+                    "codex_returncode": 0,
+                },
+                "nested_dialogues": [
+                    {"role": "user", "content": "write tests"},
+                    {"role": "main agent", "content": "done"},
+                ],
+            }
+        ]
+    )
+
     view = build_conversation_view(
         created_at="2026-03-21T00:00:00+00:00",
         repo_path="/tmp/repo",
@@ -37,17 +54,12 @@ def test_build_conversation_view_falls_back_when_messages_missing() -> None:
         status="running",
         max_rounds=3,
         codex_token_usage_total={},
-        rounds=[
-            {
-                "round": 2,
-                "task": "write tests",
-                "codex_final_message": "done",
-                "judge_decision": {"done": False, "next_task": "continue"},
-            }
-        ],
+        rounds=rounds,
     )
 
-    assert [message.role for message in view.rounds[0].messages] == ["user", "main agent", "main agent"]
+    assert view.goal == "ship feature"
+    assert len(view.rounds) == 1
+    assert [message.role for message in view.rounds[0].messages] == ["user", "main agent"]
     assert view.rounds[0].messages[0].content == "write tests"
 
 

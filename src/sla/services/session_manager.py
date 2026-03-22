@@ -127,8 +127,6 @@ class SessionManager:
             "session_ref": session_ref,
             "session": session_payload.model_dump(mode="json", exclude_none=True),
             "codex_token_usage_total": {},
-            "rounds": [],
-            "presentation": {},
         }
         self._flush_if_needed()
 
@@ -168,6 +166,7 @@ class SessionManager:
             "session_id": round_record.get("session_id"),
             "codex_returncode": round_record.get("codex_returncode"),
             "session_id_missing": round_record.get("session_id_missing"),
+            "codex_token_usage": round_record.get("codex_token_usage"),
         }
 
         self._session_entries.append({
@@ -230,6 +229,41 @@ class SessionManager:
             },
         })
 
+    def _round_count_from_entries(self) -> int:
+        return len(
+            [
+                entry
+                for entry in self._session_entries
+                if isinstance(entry, dict)
+                and entry.get("role") == "subagent"
+                and isinstance(entry.get("system_state"), dict)
+                and entry["system_state"].get("phase") == "subagent_message"
+            ]
+        )
+
+    def get_codex_token_usage_total(self) -> dict[str, int]:
+        total: dict[str, int] = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+        }
+        seen = False
+        for entry in self._session_entries:
+            if not isinstance(entry, dict) or entry.get("role") != "subagent":
+                continue
+            system_state = entry.get("system_state")
+            if not isinstance(system_state, dict):
+                continue
+            usage = system_state.get("codex_token_usage")
+            if not isinstance(usage, dict):
+                continue
+            for key in ("input_tokens", "output_tokens", "total_tokens"):
+                value = usage.get(key)
+                if isinstance(value, int):
+                    total[key] += value
+                    seen = True
+        return total if seen else {}
+
     def _refresh_session_payload(self, *, status: str, codex_session_id: str | None, codex_token_usage_total: dict[str, Any]) -> None:
         if not isinstance(self._conversation_payload, dict):
             return
@@ -245,7 +279,7 @@ class SessionManager:
             updated_at=self._now_iso(),
             status=status,
             metadata={
-                "round_count": len(self._conversation_payload.get("rounds") or []),
+                "round_count": self._round_count_from_entries(),
                 "codex_token_usage_total": codex_token_usage_total,
                 "session_ref": self._build_session_ref(),
             },
@@ -260,22 +294,15 @@ class SessionManager:
         goal: str,
         status: str,
         codex_session_id: str | None,
-        codex_token_usage_total: dict[str, Any],
-        presentation: dict[str, Any],
     ) -> None:
         if not isinstance(self._conversation_payload, dict):
             return
         self._conversation_payload["goal"] = goal
         self._conversation_payload["status"] = status
         self._conversation_payload["codex_session_id"] = codex_session_id
-        self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total
-        self._conversation_payload["presentation"] = presentation
-        rounds = self._conversation_payload.get("rounds")
-        if not isinstance(rounds, list):
-            rounds = []
-            self._conversation_payload["rounds"] = rounds
-        rounds.append(copy.deepcopy(round_record))
         self._append_round_entries(round_record)
+        codex_token_usage_total = self.get_codex_token_usage_total()
+        self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total
         self._refresh_session_payload(
             status=status,
             codex_session_id=codex_session_id,
@@ -283,23 +310,23 @@ class SessionManager:
         )
         self._flush_if_needed()
 
-    def get_rounds(self) -> list[dict[str, Any]]:
-        if not isinstance(self._conversation_payload, dict):
-            return []
-        rounds = self._conversation_payload.get("rounds")
-        if not isinstance(rounds, list):
-            return []
-        return copy.deepcopy(rounds)
+    def get_round_count(self) -> int:
+        return self._round_count_from_entries()
+
+    def has_rounds(self) -> bool:
+        return self.get_round_count() > 0
 
     def resolve_latest_session_id(self, active_session_id: str | None = None) -> str | None:
         normalized_active = self.normalize_session_id(active_session_id)
         if normalized_active:
             return normalized_active
-        rounds = self.get_rounds()
-        for round_record in reversed(rounds):
-            if not isinstance(round_record, dict):
+        for entry in reversed(self._session_entries):
+            if not isinstance(entry, dict):
                 continue
-            session_id = self.normalize_session_id(round_record.get("session_id"))
+            system_state = entry.get("system_state")
+            if not isinstance(system_state, dict):
+                continue
+            session_id = self.normalize_session_id(system_state.get("session_id"))
             if session_id:
                 return session_id
         return None
@@ -322,7 +349,7 @@ class SessionManager:
         session_payload = self._build_session_ref() if resolved_session_id else None
         resolved_path = resolve_conversation_log_path(
             path_text=path_text,
-            rounds=self.get_rounds(),
+            rounds=[],
             session=session_payload,
         )
         self.set_conversation_log_path(resolved_path)
@@ -334,16 +361,14 @@ class SessionManager:
         goal: str,
         status: str,
         codex_session_id: str | None,
-        codex_token_usage_total: dict[str, Any],
-        presentation: dict[str, Any],
     ) -> None:
         if not isinstance(self._conversation_payload, dict):
             return
         self._conversation_payload["goal"] = goal
         self._conversation_payload["status"] = status
         self._conversation_payload["codex_session_id"] = codex_session_id
+        codex_token_usage_total = self.get_codex_token_usage_total()
         self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total
-        self._conversation_payload["presentation"] = presentation
         self._refresh_session_payload(
             status=status,
             codex_session_id=codex_session_id,
