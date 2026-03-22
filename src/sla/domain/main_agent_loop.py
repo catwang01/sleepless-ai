@@ -8,52 +8,13 @@ from typing import Any
 from uuid import uuid4
 
 from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentEvent, RenderToAgentEventType
+from sla.domain.main_agent_routing import fallback_output_for_message
+from sla.domain.main_agent_routing import parse_main_agent_output
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
 from sla.infrastructure.prompts.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.utils.chat_result import extract_visible_text
-
-
-def _parse_json_object_from_text(text: str) -> dict[str, Any] | None:
-    raw = (text or "").strip()
-    if not raw:
-        return None
-
-    try:
-        payload = json.loads(raw)
-        if isinstance(payload, dict):
-            return payload
-    except json.JSONDecodeError:
-        pass
-
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
-    try:
-        payload = json.loads(raw[start : end + 1])
-    except json.JSONDecodeError:
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _extract_main_agent_instruction(text: str, fallback: str) -> str:
-    payload = _parse_json_object_from_text(text)
-    if isinstance(payload, dict):
-        to_user = payload.get("to_user")
-        to_sub_agent = payload.get("to_sub_agent")
-        user_text = to_user.strip() if isinstance(to_user, str) else ""
-        sub_agent_text = to_sub_agent.strip() if isinstance(to_sub_agent, str) else ""
-        if user_text and not sub_agent_text:
-            return user_text
-        if sub_agent_text and not user_text:
-            return sub_agent_text
-
-    stripped = (text or "").strip()
-    if stripped:
-        return stripped
-    return fallback
 
 
 def judge_next_step(
@@ -159,7 +120,8 @@ def main_agent_prepare_task(
             temperature=0,
         )
         rewritten = extract_visible_text(chat_result)
-        result = _extract_main_agent_instruction(rewritten, user_task)
+        output = parse_main_agent_output(rewritten, user_task)
+        result = str(output.get("content") or user_task)
         if session_manager is not None:
             session_manager.add_messages(
                 [
@@ -220,8 +182,9 @@ class MainAgentLoop:
         self.logger = logger or logging.getLogger(__name__)
         self.goal: str = ""
         self.current_message: str = ""
+        self.current_plan: dict[str, Any] = fallback_output_for_message("")
 
-    def explain_user_message(self, *, user_message: str, goal: str | None = None) -> str:
+    def _build_main_agent_output(self, *, user_message: str, goal: str | None = None) -> dict[str, Any]:
         resolved_goal = goal if isinstance(goal, str) and goal.strip() else user_message
         self.goal = resolved_goal
         payload = {
@@ -241,20 +204,28 @@ class MainAgentLoop:
                 temperature=0,
             )
             rewritten = extract_visible_text(chat_result)
-            result = _extract_main_agent_instruction(rewritten, user_message)
-            self.user_session_manager.add_messages(
-                [
-                    {"role": "user", "content": user_content},
-                    {"role": "assistant", "content": result},
-                ]
-            )
-            self.current_message = result
-            return result
+            result = parse_main_agent_output(rewritten, user_message)
         except Exception:
             self.logger.exception("Main agent message rewrite failed, fallback to user message")
-            fallback = user_message
-            self.current_message = fallback
-            return fallback
+            result = fallback_output_for_message(user_message)
+
+        content = str(result.get("content") or user_message)
+        self.user_session_manager.add_messages(
+            [
+                {"role": "user", "content": user_content},
+                {"role": "assistant", "content": content},
+            ]
+        )
+        self.current_plan = result
+        self.current_message = content
+        return result
+
+    def explain_user_message(self, *, user_message: str, goal: str | None = None) -> str:
+        plan = self._build_main_agent_output(user_message=user_message, goal=goal)
+        return str(plan.get("content") or user_message)
+
+    def explain_user_message_plan(self, *, user_message: str, goal: str | None = None) -> dict[str, Any]:
+        return self._build_main_agent_output(user_message=user_message, goal=goal)
 
     def set_current_message(self, message: str) -> None:
         self.current_message = message
@@ -405,6 +376,8 @@ class AgentLoopRunner:
         worktree_session: dict[str, Any] | None = initial_worktree_session
         session_round_count = 0
         statusline_total_tokens = 0
+        repeated_message_count = 0
+        previous_message = ""
 
         sla_session_id = str(uuid4())
         created_at = datetime.now(timezone.utc).isoformat()
@@ -494,11 +467,21 @@ class AgentLoopRunner:
                 user_message = incoming.data.get("text") if isinstance(incoming.data.get("text"), str) else ""
 
                 goal = user_message
-                current_message = self.main_agent_loop.explain_user_message(user_message=user_message, goal=goal)
+                main_plan = self.main_agent_loop.explain_user_message_plan(user_message=user_message, goal=goal)
+                route_value = str(main_plan.get("route") or "user")
+                current_message = str(main_plan.get("content") or user_message)
                 session_round_count = 0
                 final_status = "max_rounds_reached"
                 exit_code = 1
+                repeated_message_count = 1
+                previous_message = current_message
                 self.emit_event("main_agent_message", {"message": current_message})
+
+                if route_value == "user":
+                    self.emit_event("plain_text", {"text": f"[Main Agent -> User] {current_message}"})
+                    final_status = "done"
+                    exit_code = 0
+                    break
 
                 try:
                     while True:
@@ -636,8 +619,15 @@ class AgentLoopRunner:
                                 session_round_count = 0
                                 next_goal = follow_up.data.get("text") if isinstance(follow_up.data.get("text"), str) else ""
                                 goal = next_goal
-                                current_message = self.main_agent_loop.explain_user_message(user_message=next_goal, goal=goal)
+                                main_plan = self.main_agent_loop.explain_user_message_plan(user_message=next_goal, goal=goal)
+                                route_value = str(main_plan.get("route") or "user")
+                                current_message = str(main_plan.get("content") or next_goal)
                                 self.emit_event("main_agent_message", {"message": current_message})
+                                if route_value == "user":
+                                    self.emit_event("plain_text", {"text": f"[Main Agent -> User] {current_message}"})
+                                    final_status = "done"
+                                    exit_code = 0
+                                    continue
                                 break
                             if final_status == "done":
                                 break
@@ -654,7 +644,24 @@ class AgentLoopRunner:
                             final_status = "missing_next_task"
                             exit_code = 1
                             break
-                        current_message = self.main_agent_loop.explain_user_message(user_message=next_message, goal=goal)
+                        main_plan = self.main_agent_loop.explain_user_message_plan(user_message=next_message, goal=goal)
+                        route_value = str(main_plan.get("route") or "user")
+                        current_message = str(main_plan.get("content") or next_message)
+                        if current_message == previous_message:
+                            repeated_message_count += 1
+                        else:
+                            repeated_message_count = 1
+                        previous_message = current_message
+                        if repeated_message_count >= 3:
+                            self.emit_event("plain_text", {"text": "\nStop: detected repeated main-agent output loop."})
+                            final_status = "detected_loop"
+                            exit_code = 1
+                            break
+                        if route_value == "user":
+                            self.emit_event("plain_text", {"text": f"[Main Agent -> User] {current_message}"})
+                            final_status = "done"
+                            exit_code = 0
+                            break
                         self.emit_event("main_agent_message", {"message": current_message})
                         self.main_agent_loop.set_current_message(current_message)
                 except KeyboardInterrupt:

@@ -15,7 +15,7 @@ def test_main_agent_loop_explain_user_message_tracks_goal_and_current_message(mo
         return {
             "response": SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ignored"))]),
             "thinking": "x",
-            "text": "MAIN::rewritten",
+            "text": '{"route":"sub_agent","content":"MAIN::rewritten","metadata":{"intent":"code_execution","confidence":0.9,"requires_confirmation":false}}',
         }
 
     monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
@@ -47,7 +47,7 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
         del kwargs
         return {
             "response": SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ignored"))]),
-            "text": "MAIN::task",
+            "text": '{"route":"sub_agent","content":"MAIN::task","metadata":{"intent":"code_execution","confidence":0.9,"requires_confirmation":false}}',
         }
 
     monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
@@ -113,7 +113,7 @@ def test_main_agent_loop_explain_user_message_extracts_to_sub_agent_json(monkeyp
                 choices=[
                     SimpleNamespace(
                         message=SimpleNamespace(
-                            content='{"to_user": "", "to_sub_agent": "Implement endpoint and add tests"}'
+                            content='{"route":"sub_agent","content":"Implement endpoint and add tests","metadata":{"intent":"code_execution","confidence":0.9,"requires_confirmation":false}}'
                         )
                     )
                 ]
@@ -141,7 +141,7 @@ def test_main_agent_loop_explain_user_message_extracts_to_user_json(monkeypatch)
                 choices=[
                     SimpleNamespace(
                         message=SimpleNamespace(
-                            content='{"to_user": "Please clarify the target branch", "to_sub_agent": ""}'
+                            content='{"route":"user","content":"Please clarify the target branch","metadata":{"intent":"information_query","confidence":0.9,"requires_confirmation":false}}'
                         )
                     )
                 ]
@@ -159,3 +159,32 @@ def test_main_agent_loop_explain_user_message_extracts_to_user_json(monkeypatch)
     result = loop.explain_user_message(user_message="raw task", goal="goal")
 
     assert result == "Please clarify the target branch"
+
+
+def test_main_agent_loop_keeps_backward_compatibility_for_old_schema(monkeypatch) -> None:
+    def _fake_chat_with_json_extraction(**kwargs):  # noqa: ANN003
+        del kwargs
+        return {
+            "response": SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"to_user": "", "to_sub_agent": "Implement endpoint and add tests"}'
+                        )
+                    )
+                ]
+            )
+        }
+
+    monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
+
+    loop = MainAgentLoop(
+        client=object(),
+        manager_model="gpt-5.4-mini",
+        system_prompt="system prompt",
+    )
+
+    plan = loop.explain_user_message_plan(user_message="raw task", goal="goal")
+
+    assert plan["route"] == "sub_agent"
+    assert plan["content"] == "Implement endpoint and add tests"
