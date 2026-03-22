@@ -22,17 +22,7 @@ from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_ne
 from sla.presentation.tui.viewer import serve_conversation_ui
 from sla.services import main_agent_loop
 from sla.services import CodexService, GitService, Session, SessionManager, chat_with_json_extraction
-
-
-MAIN_AGENT_SYSTEM_PROMPT = """You are the main planning agent for a coding worker.
-Rewrite user intent into a concise execution task for the worker.
-Requirements:
-- keep the original intent and constraints;
-- make it directly actionable for coding execution in clear imperative language;
-- if details are missing, include the minimum safe assumptions to proceed;
-- include expected deliverables and verification steps;
-- output plain text only, no markdown fences.
-"""
+from sla.services.prompts import MAIN_AGENT_SYSTEM_PROMPT
 
 UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"

@@ -9,6 +9,7 @@ from .openai_json_chat import call_chat_completions
 from .openai_json_chat import chat_with_json_extraction
 from .openai_json_chat import extract_response_text
 from .openai_json_chat import parse_response
+from .prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 
 __all__ = [
     "CodexService",
@@ -23,4 +24,6 @@ __all__ = [
     "chat_with_json_extraction",
     "extract_response_text",
     "parse_response",
+    "JUDGE_SYSTEM_PROMPT",
+    "MAIN_AGENT_SYSTEM_PROMPT",
 ]
