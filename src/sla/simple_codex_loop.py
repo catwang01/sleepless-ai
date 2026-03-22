@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import re
 import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,15 +22,16 @@ from sla.services import main_agent_loop
 from sla.services import CodexService, GitService, Session, SessionManager, chat_with_json_extraction
 from sla.services.chat_result import extract_visible_text
 from sla.services.prompts import MAIN_AGENT_SYSTEM_PROMPT
-
-UUID_RE = re.compile(
-    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
+from sla.services.session_paths import (
+    read_latest_session_id_from_conversation_log,
+    read_latest_session_ref_from_conversation_log,
+    resolve_conversation_log_path,
+    resolve_resume_session_data_path,
+    resolve_resume_session_id,
+    resolve_session_data_path,
+    write_conversation_log,
 )
-TOKEN_USAGE_ALIASES = {
-    "input_tokens": ("input_tokens", "prompt_tokens", "inputTokenCount"),
-    "output_tokens": ("output_tokens", "completion_tokens", "outputTokenCount"),
-    "total_tokens": ("total_tokens", "totalTokenCount"),
-}
+from sla.services.token_usage import format_token_usage, summarize_token_usage
 _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
 LOGGER = logging.getLogger(__name__)
@@ -673,184 +672,8 @@ def discover_session_id(output: str) -> str | None:
     return _CODEX_SERVICE.discover_session_id(output, require_uuid=False)
 
 
-def _int_like(value: Any) -> int | None:
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        cleaned = value.strip()
-        if cleaned.isdigit():
-            return int(cleaned)
-    return None
-
-
-def _usage_from_payload(payload: dict[str, Any]) -> dict[str, int] | None:
-    usage: dict[str, int] = {}
-    for normalized_key, aliases in TOKEN_USAGE_ALIASES.items():
-        for alias in aliases:
-            parsed = _int_like(payload.get(alias))
-            if parsed is not None:
-                usage[normalized_key] = parsed
-                break
-
-    if "total_tokens" not in usage and ("input_tokens" in usage or "output_tokens" in usage):
-        usage["total_tokens"] = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
-    return usage or None
-
-
-def _walk_json(obj: Any, max_depth: int = 5, depth: int = 0):
-    if depth > max_depth:
-        return
-    if isinstance(obj, dict):
-        yield obj
-        for value in obj.values():
-            yield from _walk_json(value, max_depth=max_depth, depth=depth + 1)
-    elif isinstance(obj, list):
-        for item in obj:
-            yield from _walk_json(item, max_depth=max_depth, depth=depth + 1)
-
-
 def discover_token_usage(output: str) -> dict[str, int] | None:
     return _CODEX_SERVICE.discover_token_usage(output)
-
-
-def format_token_usage(usage: dict[str, int] | None) -> str:
-    if not usage:
-        return "unavailable"
-    parts: list[str] = []
-    if "input_tokens" in usage:
-        parts.append(f"in={usage['input_tokens']}")
-    if "output_tokens" in usage:
-        parts.append(f"out={usage['output_tokens']}")
-    if "total_tokens" in usage:
-        parts.append(f"total={usage['total_tokens']}")
-    return ", ".join(parts) if parts else "unavailable"
-
-
-def summarize_token_usage(rounds: list[dict[str, Any]]) -> dict[str, int]:
-    total: dict[str, int] = {
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "total_tokens": 0,
-    }
-    seen = False
-    for round_record in rounds:
-        usage = round_record.get("codex_token_usage")
-        if not isinstance(usage, dict):
-            continue
-        for key in ("input_tokens", "output_tokens", "total_tokens"):
-            value = usage.get(key)
-            if isinstance(value, int):
-                total[key] += value
-                seen = True
-    return total if seen else {}
-
-
-def _resolve_session_id_from_rounds(rounds: list[dict[str, Any]]) -> str | None:
-    return Session.session_id_from_rounds(rounds)
-
-
-def resolve_conversation_log_path(
-    path_text: str,
-    rounds: list[dict[str, Any]],
-    session: dict[str, Any] | None = None,
-) -> Path:
-    resolved_session = Session.try_from_dict(session) if isinstance(session, dict) else None
-    if resolved_session is None:
-        fallback_session = Session.from_rounds(rounds)
-        if fallback_session is not None:
-            resolved_session = fallback_session
-
-    session_id = resolved_session.session_id if resolved_session else None
-    timestamp = resolved_session.init_time if resolved_session else datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M")
-    path = Path(path_text)
-    requires_session_id = "{session_id}" in path_text or not path.suffix or path.name == "conversation.json"
-
-    if requires_session_id and not session_id:
-        raise ValueError("Session id is required to resolve conversation log path")
-
-    filename = resolved_session.resolve_log_filename(suffix=".json") if resolved_session else f"{timestamp}-{session_id}.json"
-
-    if "{session_id}" in path_text or "{timestamp}" in path_text or "{init_time}" in path_text:
-        return Path(
-            path_text.replace("{session_id}", session_id or "")
-            .replace("{timestamp}", timestamp)
-            .replace("{init_time}", timestamp)
-        ).resolve()
-
-    if not path.suffix:
-        return (path / filename).resolve()
-
-    if path.name == "conversation.json":
-        return path.with_name(filename).resolve()
-
-    return path.resolve()
-
-
-def read_latest_session_ref_from_conversation_log(path: Path) -> dict[str, str] | None:
-    resolved = Session.load_from_conversation_log(path)
-    if resolved is None:
-        return None
-    return resolved.to_dict()
-
-
-def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
-    return Session.load_session_id_from_conversation_log(path)
-
-
-def resolve_session_data_path(*, storage_dir: Path, session_id: str, init_time: str, suffix: str = ".dat") -> Path:
-    return Session.create(session_id=session_id, init_time=init_time).resolve_path(storage_dir=storage_dir, suffix=suffix)
-
-
-def resolve_resume_session_data_path(
-    resume_value: str | None,
-    *,
-    storage_dir: Path,
-    suffix: str = ".dat",
-) -> Path | None:
-    if resume_value is None:
-        return None
-
-    value = resume_value.strip()
-    if not value:
-        return None
-
-    candidate = Path(value).expanduser()
-    if not candidate.exists() or not candidate.is_file():
-        return None
-
-    resolved_session = Session.load_from_conversation_log(candidate)
-    if resolved_session is None:
-        return None
-
-    resolved = resolved_session.resolve_path(storage_dir=storage_dir, suffix=suffix)
-    if not resolved.exists() or not resolved.is_file():
-        return None
-    return resolved
-
-
-def resolve_resume_session_id(resume_value: str | None) -> str | None:
-    if resume_value is None:
-        return None
-    value = resume_value.strip()
-    if not value:
-        return None
-
-    candidate = Path(value).expanduser()
-    if candidate.exists() and candidate.is_file():
-        resolved = read_latest_session_id_from_conversation_log(candidate)
-        LOGGER.debug("Resolved resume session id from %s: %s", candidate, resolved or "missing")
-        if resolved:
-            return resolved
-        return None
-
-    return value
-
-
-def write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _resolve_commit_message_model(manager_model: str | None, manager_models: list[str] | None) -> str:
