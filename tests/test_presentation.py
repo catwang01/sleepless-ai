@@ -2,50 +2,23 @@ from __future__ import annotations
 
 from sla.presentation.conversation import build_conversation_view
 from sla.presentation.renderers import TuiConversationRenderer, WebConversationRenderer
-from sla.presentation.tui.viewer import _rounds_from_payload, _rounds_from_session_entries
+from sla.presentation.tui.viewer import _rounds_from_payload
 
 
-def test_rounds_from_session_entries_extracts_round_messages() -> None:
-    rounds = _rounds_from_session_entries(
-        [
-            {
-                "role": "subagent",
-                "content": "done",
-                "system_state": {
-                    "phase": "subagent_message",
-                    "round": 1,
-                    "codex_returncode": 0,
-                },
-                "nested_dialogues": [
-                    {"role": "user", "content": "task", "timestamp": "2026-03-21T01:00:00+00:00"},
-                    {"role": "codex", "content": "done"},
-                ],
-            }
-        ]
-    )
-
-    assert rounds[0]["round"] == 1
-    assert rounds[0]["messages"][0]["timestamp"] == "2026-03-21T01:00:00+00:00"
-    assert rounds[0]["messages"][1]["role"] == "codex"
-
-
-def test_build_conversation_view_from_session_entries_rounds() -> None:
-    rounds = _rounds_from_session_entries(
-        [
-            {
-                "role": "subagent",
-                "content": "done",
-                "system_state": {
-                    "phase": "subagent_message",
+def test_build_conversation_view_from_top_level_rounds() -> None:
+    rounds = _rounds_from_payload(
+        {
+            "rounds": [
+                {
                     "round": 2,
                     "codex_returncode": 0,
-                },
-                "nested_dialogues": [
-                    {"role": "user", "content": "write tests"},
-                    {"role": "main agent", "content": "done"},
-                ],
-            }
-        ]
+                    "messages": [
+                        {"role": "user", "content": "write tests"},
+                        {"role": "main agent", "content": "done"},
+                    ],
+                }
+            ]
+        }
     )
 
     view = build_conversation_view(
@@ -117,7 +90,7 @@ def test_rounds_from_payload_prefers_top_level_rounds() -> None:
     assert rounds[0]["messages"][0]["content"] == "task-1"
 
 
-def test_rounds_from_payload_falls_back_to_session_entries() -> None:
+def test_rounds_from_payload_ignores_legacy_session_entries_when_rounds_missing() -> None:
     rounds = _rounds_from_payload(
         {
             "session": {
@@ -132,6 +105,4 @@ def test_rounds_from_payload_falls_back_to_session_entries() -> None:
         }
     )
 
-    assert len(rounds) == 1
-    assert rounds[0]["round"] == 3
-    assert rounds[0]["messages"][0]["content"] == "task-legacy"
+    assert rounds == []

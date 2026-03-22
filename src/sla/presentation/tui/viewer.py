@@ -83,74 +83,31 @@ def create_conversation_handler(path: Path, ui_dist_dir: Path):
     return ConversationHandler
 
 
-def _rounds_from_session_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    rounds: list[dict[str, Any]] = []
-    next_round = 1
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("role") != "subagent":
-            continue
-        system_state = entry.get("system_state")
-        if not isinstance(system_state, dict):
-            continue
-        if system_state.get("phase") != "subagent_message":
-            continue
-        round_value = system_state.get("round")
-        round_number = int(round_value) if isinstance(round_value, int) else next_round
-        nested_dialogues = entry.get("nested_dialogues")
-        messages: list[dict[str, Any]] = []
-        if isinstance(nested_dialogues, list):
-            for message in nested_dialogues:
-                if not isinstance(message, dict):
-                    continue
-                role = message.get("role")
-                content = message.get("content")
-                if isinstance(role, str) and isinstance(content, str):
-                    message_payload = {"role": role, "content": content}
-                    if isinstance(message.get("timestamp"), str) and message["timestamp"].strip():
-                        message_payload["timestamp"] = message["timestamp"].strip()
-                    messages.append(message_payload)
-        rounds.append(
-            {
-                "round": round_number,
-                "codex_returncode": system_state.get("codex_returncode") if isinstance(system_state.get("codex_returncode"), int) else None,
-                "messages": messages,
-            }
-        )
-        next_round = round_number + 1
-    return rounds
-
-
 def _rounds_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
     rounds_value = payload.get("rounds")
-    if isinstance(rounds_value, list) and rounds_value:
-        rounds: list[dict[str, Any]] = []
-        for index, round_item in enumerate(rounds_value, start=1):
-            if not isinstance(round_item, dict):
+    if not isinstance(rounds_value, list):
+        return []
+    rounds: list[dict[str, Any]] = []
+    for index, round_item in enumerate(rounds_value, start=1):
+        if not isinstance(round_item, dict):
+            continue
+        round_value = round_item.get("round")
+        round_number = int(round_value) if isinstance(round_value, int) else index
+        returncode_value = round_item.get("codex_returncode")
+        returncode = returncode_value if isinstance(returncode_value, int) else None
+        messages: list[dict[str, Any]] = []
+        for message in round_item.get("messages") if isinstance(round_item.get("messages"), list) else []:
+            if not isinstance(message, dict):
                 continue
-            round_value = round_item.get("round")
-            round_number = int(round_value) if isinstance(round_value, int) else index
-            returncode_value = round_item.get("codex_returncode")
-            returncode = returncode_value if isinstance(returncode_value, int) else None
-            messages: list[dict[str, Any]] = []
-            for message in round_item.get("messages") if isinstance(round_item.get("messages"), list) else []:
-                if not isinstance(message, dict):
-                    continue
-                role = message.get("role")
-                content = message.get("content")
-                if isinstance(role, str) and isinstance(content, str):
-                    message_payload = {"role": role, "content": content}
-                    if isinstance(message.get("timestamp"), str) and message["timestamp"].strip():
-                        message_payload["timestamp"] = message["timestamp"].strip()
-                    messages.append(message_payload)
-            rounds.append({"round": round_number, "codex_returncode": returncode, "messages": messages})
-        if rounds:
-            return rounds
-
-    session_payload = payload.get("session") if isinstance(payload.get("session"), dict) else {}
-    entries = session_payload.get("entries") if isinstance(session_payload.get("entries"), list) else []
-    return _rounds_from_session_entries(entries)
+            role = message.get("role")
+            content = message.get("content")
+            if isinstance(role, str) and isinstance(content, str):
+                message_payload = {"role": role, "content": content}
+                if isinstance(message.get("timestamp"), str) and message["timestamp"].strip():
+                    message_payload["timestamp"] = message["timestamp"].strip()
+                messages.append(message_payload)
+        rounds.append({"round": round_number, "codex_returncode": returncode, "messages": messages})
+    return rounds
 
 
 def serve_conversation_ui(path: Path, host: str, port: int, ui_dist_dir: Path | None = None) -> None:
