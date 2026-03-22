@@ -15,7 +15,6 @@ from openai import OpenAI
 
 from sla.command.init_command import run_init_command
 from sla.command.resume_command import run_resume_command
-from sla.command.run_command import RunLoopDeps, run_loop_command
 from sla.config import load_supervisor_config, resolve_commit_message_model as _resolve_commit_message_model
 from sla.domain.activity_summary import (
     format_activity_summary,
@@ -46,6 +45,7 @@ import sla.domain.main_agent_loop as main_agent_loop
 from sla.infrastructure.codex_service import CodexService
 from sla.infrastructure.git_service import GitService
 from sla.infrastructure.prompts.prompts import MAIN_AGENT_SYSTEM_PROMPT
+from sla.services.default_agent_loop import DefaultAgentLoop
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.utils.chat_result import extract_visible_text
 from sla.utils.token_usage import format_token_usage, summarize_token_usage
@@ -692,7 +692,7 @@ def _run_loop(args: argparse.Namespace) -> int:
             return None
         return read_latest_worktree_session_from_conversation_log(candidate)
 
-    deps = RunLoopDeps(
+    agent_loop = DefaultAgentLoop(
         load_supervisor_config=load_supervisor_config,
         openai_client_factory=OpenAI,
         resolve_resume_session_id=resolve_resume_session_id,
@@ -717,7 +717,7 @@ def _run_loop(args: argparse.Namespace) -> int:
         clear_prompt_statusline=clear_prompt_statusline,
         task_cancelled_history_entry=TASK_CANCELLED_HISTORY_ENTRY,
     )
-    return run_loop_command(args, deps)
+    return agent_loop.run(args)
 
 
 def main() -> int:
