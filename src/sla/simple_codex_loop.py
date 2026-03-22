@@ -14,6 +14,7 @@ from typing import Any
 from openai import OpenAI
 
 from sla.command.init_command import run_init_command
+from sla.command.run_command import run_loop
 from sla.command.resume_command import run_resume_command
 from sla.config import load_supervisor_config, resolve_commit_message_model as _resolve_commit_message_model
 from sla.domain.activity_summary import (
@@ -45,7 +46,6 @@ import sla.domain.main_agent_loop as main_agent_loop
 from sla.infrastructure.codex_service import CodexService
 from sla.infrastructure.git_service import GitService
 from sla.infrastructure.prompts.prompts import MAIN_AGENT_SYSTEM_PROMPT
-from sla.services.default_agent_loop import DefaultAgentLoop
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.utils.chat_result import extract_visible_text
 from sla.utils.token_usage import format_token_usage, summarize_token_usage
@@ -681,43 +681,31 @@ def _run_init(args: argparse.Namespace) -> int:
 
 
 def _run_loop(args: argparse.Namespace) -> int:
-    def _resolve_resume_worktree_session(resume_value: str | None) -> dict[str, Any] | None:
-        if resume_value is None:
-            return None
-        value = resume_value.strip()
-        if not value:
-            return None
-        candidate = Path(value).expanduser()
-        if not candidate.exists() or not candidate.is_file():
-            return None
-        return read_latest_worktree_session_from_conversation_log(candidate)
-
-    agent_loop = DefaultAgentLoop(
+    return run_loop(
+        args,
         load_supervisor_config=load_supervisor_config,
-        openai_client_factory=OpenAI,
-        resolve_resume_session_id=resolve_resume_session_id,
-        resolve_resume_worktree_session=_resolve_resume_worktree_session,
-        session_repository_factory=SessionRepository,
-        prompt_task=prompt_task,
         run_codex_exec=run_codex_exec,
         merge_codex_worktree=merge_codex_worktree,
-        freeze_activity_summary=freeze_activity_summary,
-        new_activity_summary=new_activity_summary,
-        format_activity_summary=format_activity_summary,
-        format_token_usage=format_token_usage,
-        main_agent_system_prompt=MAIN_AGENT_SYSTEM_PROMPT,
-        judge_next_step=main_agent_loop.judge_next_step,
-        build_round_messages=main_agent_loop.build_round_messages,
-        prompt_next_task_after_done=prompt_next_task_after_done,
         resolve_conversation_log_path=resolve_conversation_log_path,
         write_conversation_log=write_conversation_log,
-        serve_conversation_ui=serve_conversation_ui,
-        append_prompt_history=append_prompt_history,
-        set_prompt_statusline=set_prompt_statusline,
-        clear_prompt_statusline=clear_prompt_statusline,
+        openai_client_factory=OpenAI,
+        resolve_resume_session_id_fn=resolve_resume_session_id,
+        session_repository_factory=SessionRepository,
+        prompt_task_fn=prompt_task,
+        freeze_activity_summary_fn=freeze_activity_summary,
+        new_activity_summary_fn=new_activity_summary,
+        format_activity_summary_fn=format_activity_summary,
+        format_token_usage_fn=format_token_usage,
+        main_agent_system_prompt=MAIN_AGENT_SYSTEM_PROMPT,
+        judge_next_step_fn=main_agent_loop.judge_next_step,
+        build_round_messages_fn=main_agent_loop.build_round_messages,
+        prompt_next_task_after_done_fn=prompt_next_task_after_done,
+        serve_conversation_ui_fn=serve_conversation_ui,
+        append_prompt_history_fn=append_prompt_history,
+        set_prompt_statusline_fn=set_prompt_statusline,
+        clear_prompt_statusline_fn=clear_prompt_statusline,
         task_cancelled_history_entry=TASK_CANCELLED_HISTORY_ENTRY,
     )
-    return agent_loop.run(args)
 
 
 def main() -> int:
