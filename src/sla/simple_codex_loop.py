@@ -13,7 +13,9 @@ from typing import Any
 
 from openai import OpenAI
 
-from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
+from sla.command.init_command import run_init_command
+from sla.command.resume_command import run_resume_command
+from sla.command.run_command import RunLoopDeps, run_loop_command
 from sla.config import load_supervisor_config
 from sla.infrastructure.session_store import (
     read_latest_session_id_from_conversation_log,

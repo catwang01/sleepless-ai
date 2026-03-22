@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from .. import TuiConversationRenderer, build_conversation_view
+from ..conversation import build_conversation_view
+from ..renderers import TuiConversationRenderer
 from .input import prompt_input
 
 

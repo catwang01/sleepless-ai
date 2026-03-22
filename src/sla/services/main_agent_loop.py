@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sla.models import RuntimeConfig
+from sla.models.runtime_config import RuntimeConfig
 from sla.utils.chat_result import extract_visible_text
 
 from .openai_json_chat import chat_with_json_extraction

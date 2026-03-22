@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from sla.presentation import TuiConversationRenderer, WebConversationRenderer, build_conversation_view
+from sla.presentation.conversation import build_conversation_view
+from sla.presentation.renderers import TuiConversationRenderer, WebConversationRenderer
 from sla.presentation.tui.viewer import _rounds_from_session_entries
 
 
