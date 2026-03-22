@@ -15,14 +15,7 @@ from openai import OpenAI
 
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
-from sla.presentation.tui.input import append_prompt_history, clear_prompt_statusline, set_prompt_statusline
-from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_next_task_after_done, prompt_task
-from sla.presentation.tui.viewer import serve_conversation_ui
-from sla.services import main_agent_loop
-from sla.services import CodexService, GitService, Session, SessionManager, chat_with_json_extraction
-from sla.services.chat_result import extract_visible_text
-from sla.services.prompts import MAIN_AGENT_SYSTEM_PROMPT
-from sla.services.session_paths import (
+from sla.infrastructure.session_store import (
     read_latest_session_id_from_conversation_log,
     read_latest_session_ref_from_conversation_log,
     resolve_conversation_log_path,
@@ -31,7 +24,14 @@ from sla.services.session_paths import (
     resolve_session_data_path,
     write_conversation_log,
 )
-from sla.services.token_usage import format_token_usage, summarize_token_usage
+from sla.presentation.tui.input import append_prompt_history, clear_prompt_statusline, set_prompt_statusline
+from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_next_task_after_done, prompt_task
+from sla.presentation.tui.viewer import serve_conversation_ui
+from sla.services import main_agent_loop
+from sla.services import CodexService, GitService, Session, SessionManager, chat_with_json_extraction
+from sla.services.prompts import MAIN_AGENT_SYSTEM_PROMPT
+from sla.utils.chat_result import extract_visible_text
+from sla.utils.token_usage import format_token_usage, summarize_token_usage
 _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
 LOGGER = logging.getLogger(__name__)
