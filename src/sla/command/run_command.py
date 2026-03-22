@@ -40,6 +40,27 @@ class RunLoopDeps(BaseModel):
     task_cancelled_history_entry: str
 
 
+def build_main_agent_system_prompt(*, base_prompt: str, repo_path: Path, agents_file: str | None) -> str:
+    if not isinstance(agents_file, str) or not agents_file.strip():
+        return base_prompt
+
+    candidate = Path(agents_file.strip()).expanduser()
+    if not candidate.is_absolute():
+        candidate = repo_path / candidate
+    if not candidate.exists() or not candidate.is_file():
+        return base_prompt
+
+    try:
+        agents_content = candidate.read_text(encoding="utf-8").strip()
+    except OSError:
+        return base_prompt
+
+    if not agents_content:
+        return base_prompt
+
+    return f"{agents_content}\n\n{base_prompt}"
+
+
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     queues = InMemoryAgentRenderQueue()
     runtime: RuntimeConfig | None = None
@@ -153,10 +174,16 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     if active_session_id:
         _emit_event("plain_text", {"text": f"Resume session: {active_session_id}"})
 
+    system_prompt = build_main_agent_system_prompt(
+        base_prompt=deps.main_agent_system_prompt,
+        repo_path=runtime.repo_path,
+        agents_file=getattr(config.manager, "agents_file", None),
+    )
+
     main_agent_loop = MainAgentLoop(
         client=client,
         manager_model=runtime.manager_model,
-        system_prompt=deps.main_agent_system_prompt,
+        system_prompt=system_prompt,
         judge_model=runtime.judge_model,
         judge_next_step=deps.judge_next_step,
         runtime_config=runtime,
