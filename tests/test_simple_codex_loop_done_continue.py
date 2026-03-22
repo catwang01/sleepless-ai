@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from sla.infrastructure.session_manager import SessionManager
 from sla.presentation.tui import prompts as tui_prompts
 
 
@@ -1052,7 +1053,7 @@ def test_judge_next_step_fallback_contains_user_prompt() -> None:
 
 def test_main_agent_prepare_task_uses_model_history() -> None:
     module = _load_module()
-    history = module.SessionManager(max_messages=4)
+    history = SessionManager(max_messages=4)
     history.add_message(role="user", content="older-user")
     history.add_message(role="assistant", content="older-assistant")
     captured: dict[str, object] = {}
@@ -1097,7 +1098,7 @@ def test_main_agent_prepare_task_uses_model_history() -> None:
 
 def test_judge_next_step_uses_model_history() -> None:
     module = _load_module()
-    history = module.SessionManager(max_messages=4)
+    history = SessionManager(max_messages=4)
     history.add_message(role="user", content="judge-user-1")
     history.add_message(role="assistant", content="judge-assistant-1")
     captured: dict[str, object] = {}

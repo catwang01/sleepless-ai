@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from sla.infrastructure.session_store import resolve_session_data_path
 from sla.presentation.tui import viewer as tui_viewer
 
 
@@ -420,9 +421,7 @@ def test_read_latest_worktree_session_from_conversation_log_falls_back_to_sessio
 
 
 def test_resolve_session_data_path_builds_expected_filename(tmp_path: Path) -> None:
-    module = _load_module()
-
-    resolved = module.resolve_session_data_path(
+    resolved = resolve_session_data_path(
         storage_dir=tmp_path,
         session_id="sess_top_level_001",
         init_time="2026-03-22-12-30",
@@ -433,10 +432,8 @@ def test_resolve_session_data_path_builds_expected_filename(tmp_path: Path) -> N
 
 
 def test_resolve_session_data_path_rejects_invalid_init_time(tmp_path: Path) -> None:
-    module = _load_module()
-
     with pytest.raises(ValueError, match="Invalid session init_time format"):
-        module.resolve_session_data_path(
+        resolve_session_data_path(
             storage_dir=tmp_path,
             session_id="sess_top_level_001",
             init_time="2026/03/22 12:30",

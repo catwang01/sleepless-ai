@@ -5,6 +5,8 @@ import importlib.util
 import subprocess
 from pathlib import Path
 
+from sla.domain.commit_message_policy import normalize_commit_message
+
 
 def _load_module():
     module_path = Path(__file__).resolve().parents[1] / "src" / "sla" / "simple_codex_loop.py"
@@ -861,13 +863,12 @@ def test_merge_codex_worktree_full_flow_with_multiple_conflicts(monkeypatch, tmp
 
 
 def test_normalize_commit_message_rejects_placeholder_tokens() -> None:
-    module = _load_module()
-    assert module._normalize_commit_message("<think>\nfeat: summarize staged worktree changes") == (
+    assert normalize_commit_message("<think>\nfeat: summarize staged worktree changes") == (
         "feat: summarize staged worktree changes"
     )
-    assert module._normalize_commit_message("analysis") is None
+    assert normalize_commit_message("analysis") is None
     assert (
-        module._normalize_commit_message(
+        normalize_commit_message(
             "<think>\nNeed review\n</think>\ncommit: fix(worktree): sanitize llm-generated commit subject"
         )
         == "fix(worktree): sanitize llm-generated commit subject"
