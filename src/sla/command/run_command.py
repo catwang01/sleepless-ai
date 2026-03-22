@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from sla.presentation.tui.statusline import _render_statusline, _resolve_statusline_worktree_name
 from sla.services import MainAgentLoop, SessionManager
 
 
@@ -51,30 +52,6 @@ def _extract_total_tokens(usage: Any) -> int:
     if isinstance(input_tokens, int) or isinstance(output_tokens, int):
         return int(input_tokens or 0) + int(output_tokens or 0)
     return 0
-
-
-def _resolve_statusline_worktree_name(repo_path: Path, worktree_session: dict[str, Any] | None) -> str:
-    if isinstance(worktree_session, dict):
-        path_value = worktree_session.get("path")
-        if isinstance(path_value, str) and path_value.strip():
-            name = Path(path_value).name.strip()
-            if name:
-                return name
-    return repo_path.name
-
-
-def _render_statusline(
-    worktree_name: str,
-    total_tokens: int,
-    codex_session_id: str | None,
-    sla_session_id: str | None,
-) -> str:
-    codex_sid = codex_session_id or "-"
-    sla_sid = sla_session_id or "-"
-    return (
-        f"[worktree: {worktree_name}] [tokens: {max(0, total_tokens)}] "
-        f"[codex_sid: {codex_sid}] [sla_sid: {sla_sid}]"
-    )
 
 
 def _print_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> None:
