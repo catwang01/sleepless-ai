@@ -25,6 +25,8 @@ def test_defaults_from_empty_dict() -> None:
     assert cfg.manager.model_strategy == "round_robin"
     assert cfg.manager.api_style is None
     assert cfg.notification.enabled is True
+    assert cfg.notification.toast is True
+    assert cfg.notification.desktop is False
 
 
 def test_manager_models_string_is_normalized() -> None:
@@ -117,6 +119,8 @@ def test_notification_config_is_loaded(tmp_path: Path) -> None:
         {
           notification: {
             enabled: true,
+            toast: false,
+            desktop: true,
           }
         }
         """,
@@ -126,3 +130,5 @@ def test_notification_config_is_loaded(tmp_path: Path) -> None:
     cfg = load_supervisor_config(config_file)
 
     assert cfg.notification.enabled is True
+    assert cfg.notification.toast is False
+    assert cfg.notification.desktop is True
