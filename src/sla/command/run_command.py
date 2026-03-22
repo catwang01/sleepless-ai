@@ -83,10 +83,10 @@ def _print_resume_hints(*, config_path: str, session_id: str | None, conversatio
     print("Resume commands:")
     if session_id:
         quoted_session_id = shlex.quote(session_id)
-        print(f"  sla resume --config {quoted_config} {quoted_session_id} --task \"<your task>\"")
+        print(f"  sla resume --config {quoted_config} {quoted_session_id}")
     else:
         print("  session id unavailable in this run (cannot resume by session id)")
-    print(f"  sla resume --config {quoted_config} {quoted_log_path} --task \"<your task>\"")
+    print(f"  sla resume --config {quoted_config} {quoted_log_path}")
 
 
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
