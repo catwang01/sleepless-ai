@@ -454,6 +454,9 @@ def test_main_persists_active_worktree_session_in_conversation_payload(monkeypat
         "session_id": "sess_123",
     }
     assert saved_payload["session"]["metadata"]["active_worktree_session"] == saved_payload["worktree_session"]
+    assert saved_payload["system_state"]["current_session_id"] == "sess_123"
+    assert saved_payload["system_state"]["current_worktree_path"] == str(tmp_path / ".sla/worktrees" / "loop-1")
+    assert saved_payload["system_state"]["worktrees"][str(tmp_path / ".sla/worktrees" / "loop-1")]["branch"] == "codex-loop-1"
 
 
 def test_main_persists_active_worktree_session_to_session_repository(monkeypatch, tmp_path: Path) -> None:

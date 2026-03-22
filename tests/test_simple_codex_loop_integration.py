@@ -357,6 +357,41 @@ def test_read_latest_worktree_session_from_conversation_log_reads_top_level_fiel
     }
 
 
+def test_read_latest_worktree_session_from_conversation_log_prefers_system_state(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "system_state": {
+                    "current_session_id": "sess_system_001",
+                    "current_worktree_path": "/tmp/worktree-system",
+                    "worktrees": {
+                        "/tmp/worktree-system": {
+                            "path": "/tmp/worktree-system",
+                            "branch": "codex-loop-system",
+                            "session_id": "sess_system_001",
+                        }
+                    },
+                },
+                "worktree_session": {
+                    "path": "/tmp/worktree-top",
+                    "branch": "codex-loop-top",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    worktree = module.read_latest_worktree_session_from_conversation_log(conversation_path)
+
+    assert worktree == {
+        "path": "/tmp/worktree-system",
+        "branch": "codex-loop-system",
+        "session_id": "sess_system_001",
+    }
+
+
 def test_read_latest_worktree_session_from_conversation_log_falls_back_to_session_metadata(tmp_path: Path) -> None:
     module = _load_module()
     conversation_path = tmp_path / "conversation.json"

@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from sla.domain.conversation_session import Session as ConversationSession
+from sla.domain.state.system_state import SystemState, WorktreeRuntimeState
 from sla.domain.session_ref import SessionRef
 
 
@@ -58,6 +59,23 @@ class SessionManager:
 
     def _build_session_ref(self) -> dict[str, str]:
         return self._path_session.to_dict()
+
+    def _build_system_state(self, *, codex_session_id: str | None) -> dict[str, Any]:
+        current_session_id = self.normalize_session_id(codex_session_id)
+        current_worktree_path: str | None = None
+        worktrees: dict[str, WorktreeRuntimeState] = {}
+        if self._worktree_session is not None:
+            current_worktree_path = self._worktree_session["path"]
+            worktrees[current_worktree_path] = WorktreeRuntimeState(
+                path=self._worktree_session["path"],
+                branch=self._worktree_session["branch"],
+                session_id=self.normalize_session_id(self._worktree_session.get("session_id")),
+            )
+        return SystemState(
+            current_session_id=current_session_id,
+            current_worktree_path=current_worktree_path,
+            worktrees=worktrees,
+        ).model_dump(mode="json")
 
     @staticmethod
     def _normalize_worktree_session(value: Any) -> dict[str, Any] | None:
@@ -124,6 +142,7 @@ class SessionManager:
             "max_rounds": max_rounds,
             "session_ref": session_ref,
             "worktree_session": self._worktree_session,
+            "system_state": self._build_system_state(codex_session_id=codex_session_id),
             "session": session_payload.model_dump(mode="json", exclude_none=True),
             "codex_token_usage_total": {},
         }
@@ -138,6 +157,7 @@ class SessionManager:
         codex_session_id = self._conversation_payload.get("codex_session_id")
         normalized_status = status if isinstance(status, str) and status.strip() else "running"
         normalized_codex = self.normalize_session_id(codex_session_id)
+        self._conversation_payload["system_state"] = self._build_system_state(codex_session_id=normalized_codex)
         codex_token_usage_total = self.get_codex_token_usage_total()
         self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total
         self._refresh_session_payload(
@@ -305,6 +325,7 @@ class SessionManager:
         )
         self._conversation_payload["session_ref"] = self._build_session_ref()
         self._conversation_payload["worktree_session"] = self._worktree_session
+        self._conversation_payload["system_state"] = self._build_system_state(codex_session_id=codex_session_id)
         self._conversation_payload["session"] = session_payload.model_dump(mode="json", exclude_none=True)
 
     def record_round(

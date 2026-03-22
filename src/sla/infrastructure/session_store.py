@@ -85,6 +85,15 @@ def read_latest_worktree_session_from_conversation_log(path: Path) -> dict[str, 
     if not isinstance(payload, dict):
         return None
 
+    system_state = payload.get("system_state")
+    if isinstance(system_state, dict):
+        current_path = system_state.get("current_worktree_path")
+        worktrees = system_state.get("worktrees")
+        if isinstance(current_path, str) and current_path.strip() and isinstance(worktrees, dict):
+            current_worktree = _normalize_worktree_session(worktrees.get(current_path))
+            if current_worktree is not None:
+                return current_worktree
+
     top_level = _normalize_worktree_session(payload.get("worktree_session"))
     if top_level is not None:
         return top_level
