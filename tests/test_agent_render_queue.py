@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from sla.domain.agent_render_queue import RenderToAgentEvent, RenderToAgentEventType
-from sla.infrastructure.in_memory_agent_render_queue import InMemoryAgentRenderQueue
+from sla.services.in_memory_agent_render_queue import InMemoryAgentRenderQueue
 
 
 def test_render_to_agent_event_task_requires_non_empty_text() -> None:
@@ -36,4 +36,3 @@ def test_in_memory_agent_render_queue_uses_single_push_event_entry() -> None:
 
     popped = queue.pop_render_to_agent()
     assert popped == event
-
