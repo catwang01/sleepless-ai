@@ -41,31 +41,20 @@ class RunLoopDeps(BaseModel):
 
 
 def build_main_agent_system_prompt(*, base_prompt: str, repo_path: Path, agents_file: str | None) -> str:
-    if not isinstance(agents_file, str) or not agents_file.strip():
+    _ = agents_file
+    candidate = repo_path / ".sla" / "AGENTS.md"
+    if not candidate.exists() or not candidate.is_file():
         return base_prompt
 
-    normalized = agents_file.strip()
-    candidate_paths: list[Path] = []
+    try:
+        agents_content = candidate.read_text(encoding="utf-8").strip()
+    except OSError:
+        return base_prompt
 
-    if normalized in {"AGENTS.md", ".sla/AGENTS.md"}:
-        candidate_paths = [repo_path / ".sla" / "AGENTS.md", repo_path / "AGENTS.md"]
-    else:
-        candidate = Path(normalized).expanduser()
-        if not candidate.is_absolute():
-            candidate = repo_path / candidate
-        candidate_paths = [candidate]
+    if not agents_content:
+        return base_prompt
 
-    for candidate in candidate_paths:
-        if not candidate.exists() or not candidate.is_file():
-            continue
-        try:
-            agents_content = candidate.read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
-        if agents_content:
-            return f"{agents_content}\n\n{base_prompt}"
-
-    return base_prompt
+    return f"{agents_content}\n\n{base_prompt}"
 
 
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
