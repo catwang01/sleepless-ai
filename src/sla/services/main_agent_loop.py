@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentMessage
 from sla.models.runtime_config import RuntimeConfig
 from sla.utils.chat_result import extract_visible_text
 
@@ -319,7 +320,7 @@ class AgentLoopRunner:
         self,
         *,
         main_agent_loop: MainAgentLoop,
-        queues: Any,
+        queues: AgentRenderQueue,
         request_input: Any,
         emit_event: Any,
         run_codex_exec: Any,
@@ -359,7 +360,7 @@ class AgentLoopRunner:
             return
         self.queues.push_task(raw)
 
-    def _request_render_message(self, kind: str, seed: str | None = None) -> Any:
+    def _request_render_message(self, kind: str, seed: str | None = None) -> RenderToAgentMessage:
         self.emit_event("request_input", {"kind": kind})
         raw = seed if seed is not None else self.request_input(kind)
         self._push_render_input(raw)
