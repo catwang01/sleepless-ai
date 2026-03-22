@@ -34,13 +34,3 @@ def normalize_commit_message(raw: str) -> str | None:
             msg = msg[:120].rstrip()
         return msg
     return None
-
-
-def resolve_commit_message_model(manager_model: str | None, manager_models: list[str] | None) -> str:
-    if isinstance(manager_model, str) and manager_model.strip():
-        return manager_model.strip()
-    for model in manager_models or []:
-        if isinstance(model, str) and model.strip():
-            return model.strip()
-    return "gpt-5.4-mini"
-

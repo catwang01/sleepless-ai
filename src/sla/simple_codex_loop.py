@@ -16,7 +16,7 @@ from openai import OpenAI
 from sla.command.init_command import run_init_command
 from sla.command.resume_command import run_resume_command
 from sla.command.run_command import RunLoopDeps, run_loop_command
-from sla.config import load_supervisor_config
+from sla.config import load_supervisor_config, resolve_commit_message_model as _resolve_commit_message_model
 from sla.domain.activity_summary import (
     format_activity_summary,
     freeze_activity_summary,
@@ -26,7 +26,6 @@ from sla.domain.activity_summary import (
 from sla.domain.commit_message_policy import (
     normalize_commit_message,
     normalize_commit_message as _normalize_commit_message,
-    resolve_commit_message_model as _resolve_commit_message_model,
 )
 from sla.infrastructure.session_store import (
     read_latest_session_id_from_conversation_log,

@@ -80,15 +80,6 @@ class ManagerConfig(BaseModel):
             return [value]
         return value
 
-    def resolve_commit_message_model(self, default: str = "gpt-5.4-mini") -> str:
-        if isinstance(self.model, str) and self.model.strip():
-            return self.model.strip()
-        for model in self.models or []:
-            if isinstance(model, str) and model.strip():
-                return model.strip()
-        return default
-
-
 class SupervisorConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -107,4 +98,3 @@ __all__ = [
     "ManagerConfig",
     "SupervisorConfig",
 ]
-
