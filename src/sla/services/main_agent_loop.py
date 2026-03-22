@@ -103,12 +103,6 @@ class MainAgentLoop:
             ]
         )
 
-    def reset_round_state(self) -> None:
-        self.goal = ""
-        self.current_message = ""
-        self.user_session_manager.clear()
-        self.codex_session_manager.clear()
-
     def get_user_history(self, count: int | None = None) -> list[dict[str, str]]:
         return self.user_session_manager.get_recent(count if count is not None else self.session_limit)
 

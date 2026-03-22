@@ -216,8 +216,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                 _merge_if_requested("/merge")
                 continue
 
-            main_agent_loop.reset_round_state()
-            judge_session.clear()
             goal = user_message
             current_message = main_agent_loop.explain_user_message(user_message=user_message, goal=goal)
             session_round_count = 0
@@ -348,8 +346,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                             if next_goal.strip() == "/merge":
                                 _merge_if_requested("/merge")
                                 continue
-                            main_agent_loop.reset_round_state()
-                            judge_session.clear()
+                            session_round_count = 0
                             goal = next_goal
                             current_message = main_agent_loop.explain_user_message(user_message=next_goal, goal=goal)
                             print(f"[Main Agent] message for codex:\n{current_message}")
@@ -374,8 +371,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             except KeyboardInterrupt:
                 deps.append_prompt_history("task", deps.task_cancelled_history_entry)
                 print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
-                main_agent_loop.reset_round_state()
-                judge_session.clear()
                 session_round_count = 0
                 continue
 
