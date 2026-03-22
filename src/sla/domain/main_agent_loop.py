@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentMessage
+from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentEvent, RenderToAgentEventType
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
 from sla.services.openai_json_chat import chat_with_json_extraction
@@ -352,14 +352,14 @@ class AgentLoopRunner:
 
     def _push_render_input(self, raw: str | None) -> None:
         if raw is None:
-            self.queues.push_exit()
+            self.queues.push(RenderToAgentEvent.exit())
             return
         if raw.strip() == "/merge":
-            self.queues.push_merge()
+            self.queues.push(RenderToAgentEvent.merge())
             return
-        self.queues.push_task(raw)
+        self.queues.push(RenderToAgentEvent.task(raw))
 
-    def _request_render_message(self, kind: str, seed: str | None = None) -> RenderToAgentMessage:
+    def _request_render_message(self, kind: str, seed: str | None = None) -> RenderToAgentEvent:
         self.emit_event("request_input", {"kind": kind})
         raw = seed if seed is not None else self.request_input(kind)
         self._push_render_input(raw)
@@ -470,17 +470,17 @@ class AgentLoopRunner:
                 incoming = self._request_render_message("task", next_message_seed)
                 next_message_seed = None
 
-                if incoming.kind == "exit":
+                if incoming.type is RenderToAgentEventType.EXIT:
                     if not conversation_session.has_rounds():
                         self.emit_event("plain_text", {"text": "No message provided."})
                         return {"exit_code": 2, "conversation_log_path": str(conversation_log_path), "latest_session_id": active_session_id}
                     final_status = "stopped_by_user"
                     exit_code = 0
                     break
-                if incoming.kind == "merge":
+                if incoming.type is RenderToAgentEventType.MERGE:
                     _merge_if_requested("/merge")
                     continue
-                user_message = incoming.text or ""
+                user_message = incoming.data.get("text") if isinstance(incoming.data.get("text"), str) else ""
 
                 goal = user_message
                 current_message = self.main_agent_loop.explain_user_message(user_message=user_message, goal=goal)
@@ -602,15 +602,15 @@ class AgentLoopRunner:
                                 self.emit_event("judge_user_prompt", {"prompt": judge_user_prompt})
                             while True:
                                 follow_up = self._request_render_message("next_task_after_done")
-                                if follow_up.kind == "exit":
+                                if follow_up.type is RenderToAgentEventType.EXIT:
                                     final_status = "done"
                                     exit_code = 0
                                     break
-                                if follow_up.kind == "merge":
+                                if follow_up.type is RenderToAgentEventType.MERGE:
                                     _merge_if_requested("/merge")
                                     continue
                                 session_round_count = 0
-                                next_goal = follow_up.text or ""
+                                next_goal = follow_up.data.get("text") if isinstance(follow_up.data.get("text"), str) else ""
                                 goal = next_goal
                                 current_message = self.main_agent_loop.explain_user_message(user_message=next_goal, goal=goal)
                                 self.emit_event("main_agent_message", {"message": current_message})

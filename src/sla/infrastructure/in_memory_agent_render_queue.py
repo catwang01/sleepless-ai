@@ -3,26 +3,20 @@ from __future__ import annotations
 from queue import Queue
 from typing import Any, Literal
 
-from sla.domain.agent_render_queue import AgentRenderQueue, AgentToRenderMessage, RenderToAgentMessage
+from sla.domain.agent_render_queue import AgentRenderQueue, AgentToRenderMessage, RenderToAgentEvent
 
 
 class InMemoryAgentRenderQueue(AgentRenderQueue):
     """Bidirectional in-process message queues between render and agent loop."""
 
     def __init__(self) -> None:
-        self.render_to_agent: Queue[RenderToAgentMessage] = Queue()
+        self.render_to_agent: Queue[RenderToAgentEvent] = Queue()
         self.agent_to_render: Queue[AgentToRenderMessage] = Queue()
 
-    def push_task(self, text: str) -> None:
-        self.render_to_agent.put(RenderToAgentMessage(kind="task", text=text))
+    def push(self, event: RenderToAgentEvent) -> None:
+        self.render_to_agent.put(event)
 
-    def push_merge(self) -> None:
-        self.render_to_agent.put(RenderToAgentMessage(kind="merge"))
-
-    def push_exit(self) -> None:
-        self.render_to_agent.put(RenderToAgentMessage(kind="exit"))
-
-    def pop_render_to_agent(self) -> RenderToAgentMessage:
+    def pop_render_to_agent(self) -> RenderToAgentEvent:
         return self.render_to_agent.get()
 
     def emit_event(
