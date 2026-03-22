@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from sla.models import RuntimeConfig
 
+from .chat_result import extract_visible_text
 from .openai_json_chat import chat_with_json_extraction
 from .prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 from .session_manager import SessionManager
@@ -71,21 +72,7 @@ def judge_next_step(
             response_format={"type": "json_object"},
             messages=messages,
         )
-        resp = chat_result.get("response")
-        raw_content = (resp.choices[0].message.content or "").strip() if resp is not None else ""
-        content = ""
-        if isinstance(chat_result, dict):
-            text_value = chat_result.get("text")
-            if isinstance(text_value, str) and text_value.strip():
-                content = text_value.strip()
-            elif "data" in chat_result:
-                data_value = chat_result.get("data")
-                if isinstance(data_value, (dict, list)):
-                    content = json.dumps(data_value, ensure_ascii=False)
-                elif data_value is not None:
-                    content = str(data_value).strip()
-        if not content:
-            content = raw_content
+        content = extract_visible_text(chat_result)
     except Exception as exc:  # noqa: BLE001
         logging.getLogger(__name__).exception("Judge request failed")
         print(f"[Judge] request failed: {type(exc).__name__}: {exc}")
@@ -158,21 +145,7 @@ def main_agent_prepare_task(
             messages=messages,
             temperature=0,
         )
-        resp = chat_result.get("response")
-        raw_content = (resp.choices[0].message.content or "").strip() if resp is not None else ""
-        rewritten = ""
-        if isinstance(chat_result, dict):
-            text_value = chat_result.get("text")
-            if isinstance(text_value, str) and text_value.strip():
-                rewritten = text_value.strip()
-            elif "data" in chat_result:
-                data_value = chat_result.get("data")
-                if isinstance(data_value, (dict, list)):
-                    rewritten = json.dumps(data_value, ensure_ascii=False)
-                elif data_value is not None:
-                    rewritten = str(data_value).strip()
-        if not rewritten:
-            rewritten = raw_content
+        rewritten = extract_visible_text(chat_result).strip()
         result = _build_subagent_execution_spec(
             goal=goal,
             task=(rewritten or user_task),
@@ -242,21 +215,6 @@ class MainAgentLoop:
         self.goal: str = ""
         self.current_message: str = ""
 
-    @staticmethod
-    def _extract_visible_text(chat_result: dict[str, Any]) -> str:
-        response = chat_result.get("response")
-        raw_content = (response.choices[0].message.content or "").strip() if response is not None else ""
-        text_value = chat_result.get("text")
-        if isinstance(text_value, str) and text_value.strip():
-            return text_value.strip()
-        if "data" in chat_result:
-            data_value = chat_result.get("data")
-            if isinstance(data_value, (dict, list)):
-                return json.dumps(data_value, ensure_ascii=False)
-            if data_value is not None:
-                return str(data_value).strip()
-        return raw_content
-
     def explain_user_message(self, *, user_message: str, goal: str | None = None) -> str:
         resolved_goal = goal if isinstance(goal, str) and goal.strip() else user_message
         self.goal = resolved_goal
@@ -275,7 +233,7 @@ class MainAgentLoop:
                 messages=messages,
                 temperature=0,
             )
-            rewritten = self._extract_visible_text(chat_result).strip()
+            rewritten = extract_visible_text(chat_result).strip()
             result = _build_subagent_execution_spec(
                 goal=resolved_goal,
                 task=(rewritten or user_message),

@@ -22,6 +22,7 @@ from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_ne
 from sla.presentation.tui.viewer import serve_conversation_ui
 from sla.services import main_agent_loop
 from sla.services import CodexService, GitService, Session, SessionManager, chat_with_json_extraction
+from sla.services.chat_result import extract_visible_text
 from sla.services.prompts import MAIN_AGENT_SYSTEM_PROMPT
 
 UUID_RE = re.compile(
@@ -631,21 +632,7 @@ def _generate_commit_message_from_staged_diff(
         LOGGER.exception("Commit message generation failed")
         return None
 
-    resp = chat_result.get("response")
-    raw_content = (resp.choices[0].message.content or "").strip() if resp is not None else ""
-    content = ""
-    if isinstance(chat_result, dict):
-        text_value = chat_result.get("text")
-        if isinstance(text_value, str) and text_value.strip():
-            content = text_value.strip()
-        elif "data" in chat_result:
-            data_value = chat_result.get("data")
-            if isinstance(data_value, (dict, list)):
-                content = json.dumps(data_value, ensure_ascii=False)
-            elif data_value is not None:
-                content = str(data_value).strip()
-    if not content:
-        content = raw_content
+    content = extract_visible_text(chat_result)
     return _normalize_commit_message(content)
 
 
