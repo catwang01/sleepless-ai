@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sla import tui
+from sla.presentation.tui import input as tui
 
 
 def test_append_prompt_history_ignores_empty_entry() -> None:
