@@ -90,6 +90,22 @@ sla run --config .sla/config.json --codex-model gpt-5.4-mini --judge-model gpt-5
 - If `repo_path` is a git repo and `workers.use_git_worktree=true`, each round runs in an isolated worktree and merges back.
 - By default, conversation logs are written into `.sla/sessions`.
 
+## Configure Squash Merge
+
+Set local git merge options for a target branch:
+
+```bash
+bash scripts/configure-squash-merge.sh [target-branch]
+```
+
+If no branch is passed, the script uses the current branch and falls back to `main` when detached.
+
+Verify:
+
+```bash
+git config --local --get branch.<target-branch>.mergeoptions
+```
+
 ## Conversation UI (React + Vite)
 
 The loop script can serve a standalone React frontend (not inline HTML) that reads data from `/api/conversation`.
