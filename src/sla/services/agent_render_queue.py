@@ -1,23 +1,22 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from queue import Queue
 from typing import Literal
 
-
-RenderToAgentKind = Literal["task", "merge", "exit"]
-RenderChannel = Literal["stdout", "stderr"]
+from pydantic import BaseModel, ConfigDict
 
 
-@dataclass(frozen=True)
-class RenderToAgentMessage:
-    kind: RenderToAgentKind
+class RenderToAgentMessage(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["task", "merge", "exit"]
     text: str | None = None
 
 
-@dataclass(frozen=True)
-class AgentToRenderMessage:
-    channel: RenderChannel
+class AgentToRenderMessage(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    channel: Literal["stdout", "stderr"]
     text: str
 
 
