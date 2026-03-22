@@ -99,3 +99,12 @@ class SupervisorConfig(BaseModel):
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "SupervisorConfig":
         return cls.model_validate(raw)
+
+
+__all__ = [
+    "ProxyConfig",
+    "WorkersConfig",
+    "ManagerConfig",
+    "SupervisorConfig",
+]
+

@@ -5,7 +5,7 @@ from sla.config import ProxyConfig as ConfigProxyConfig
 from sla.config import SupervisorConfig as ConfigSupervisorConfig
 from sla.config import WorkersConfig as ConfigWorkersConfig
 from sla.domain.conversation_session import Session
-from sla.models.supervisor_config import ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
+from sla.domain.supervisor_config import ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
 
 
 def test_models_module_exposes_config_models() -> None:
