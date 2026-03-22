@@ -175,8 +175,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         client=client,
         manager_model=manager_model,
         system_prompt=deps.main_agent_system_prompt,
+        judge_model=judge_model,
+        judge_next_step=deps.judge_next_step,
     )
-    judge_session = SessionManager(max_messages=40)
 
     def _refresh_statusline() -> None:
         deps.set_prompt_statusline(
@@ -281,15 +282,13 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     print(f"[Round {round_number}] codex actions: {deps.format_activity_summary(activity_summary)}")
                     print(f"[Round {round_number}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
 
-                    decision = deps.judge_next_step(
-                        client=client,
-                        judge_model=judge_model,
+                    decision = main_agent_loop.evaluate_next_step(
                         goal=goal,
                         last_task=current_message,
                         codex_result=codex_result,
-                        session_manager=judge_session,
                     )
                     print(f"[Round {round_number}] judge: {json.dumps(decision, ensure_ascii=False)}")
+                    judge_user_prompt = main_agent_loop.extract_user_prompt(decision)
 
                     round_record = {
                         "round": round_number,
@@ -303,15 +302,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         "codex_final_message": codex_result["final_message"],
                         "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
                         "judge_decision": decision,
-                        "judge_user_prompt": (
-                            decision.get("user_prompt")
-                            if isinstance(decision.get("user_prompt"), str)
-                            else (
-                                decision.get("prompt")
-                                if isinstance(decision.get("prompt"), str)
-                                else ""
-                            )
-                        ).strip(),
+                        "judge_user_prompt": judge_user_prompt,
                         "messages": deps.build_round_messages(current_message, codex_result, decision),
                     }
                     running_rounds = conversation_session.get_rounds() + [round_record]
@@ -350,6 +341,8 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         conversation_session.flush()
 
                     if decision["done"]:
+                        if judge_user_prompt:
+                            print(f"\n[Judge -> User] {judge_user_prompt}")
                         while True:
                             next_goal = deps.prompt_next_task_after_done()
                             if next_goal is None:
@@ -379,8 +372,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         final_status = "missing_next_task"
                         exit_code = 1
                         break
-                    current_message = next_message
-                    main_agent_loop.set_current_message(next_message)
+                    current_message = main_agent_loop.explain_user_message(user_message=next_message, goal=goal)
+                    print(f"[Main Agent] message for codex:\n{current_message}")
+                    main_agent_loop.set_current_message(current_message)
             except KeyboardInterrupt:
                 deps.append_prompt_history("task", deps.task_cancelled_history_entry)
                 print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")

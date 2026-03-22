@@ -17,6 +17,9 @@ class MainAgentLoop:
         system_prompt: str,
         session_manager: SessionManager | None = None,
         codex_session_manager: SessionManager | None = None,
+        judge_model: str | None = None,
+        judge_next_step: Any | None = None,
+        judge_session_manager: SessionManager | None = None,
         session_limit: int = 8,
         codex_session_limit: int = 8,
         logger: logging.Logger | None = None,
@@ -28,6 +31,9 @@ class MainAgentLoop:
         # Backward-compatible alias for existing call sites/tests.
         self.session_manager = self.user_session_manager
         self.codex_session_manager = codex_session_manager or SessionManager(max_messages=30)
+        self.judge_model = judge_model or manager_model
+        self._judge_next_step = judge_next_step
+        self.judge_session_manager = judge_session_manager or SessionManager(max_messages=40)
         self.session_limit = session_limit
         self.codex_session_limit = codex_session_limit
         self.logger = logger or logging.getLogger(__name__)
@@ -102,6 +108,34 @@ class MainAgentLoop:
                 {"role": "assistant", "content": output},
             ]
         )
+
+    def evaluate_next_step(self, *, goal: str, last_task: str, codex_result: dict[str, Any]) -> dict[str, Any]:
+        if not callable(self._judge_next_step):
+            return {
+                "done": False,
+                "next_task": "Continue from previous result, fix issues, and move toward finishing the original goal.",
+                "reason": "main_agent_missing_judge",
+                "allow_merge": False,
+                "user_prompt": "Continue with concrete progress and report blockers.",
+            }
+        return self._judge_next_step(
+            client=self.client,
+            judge_model=self.judge_model,
+            goal=goal,
+            last_task=last_task,
+            codex_result=codex_result,
+            session_manager=self.judge_session_manager,
+        )
+
+    @staticmethod
+    def extract_user_prompt(decision: dict[str, Any]) -> str:
+        value = decision.get("user_prompt")
+        if isinstance(value, str):
+            return value.strip()
+        fallback = decision.get("prompt")
+        if isinstance(fallback, str):
+            return fallback.strip()
+        return ""
 
     def get_user_history(self, count: int | None = None) -> list[dict[str, str]]:
         return self.user_session_manager.get_recent(count if count is not None else self.session_limit)
