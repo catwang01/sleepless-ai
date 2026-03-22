@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from queue import Queue
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RenderToAgentMessage(BaseModel):
@@ -16,8 +16,9 @@ class RenderToAgentMessage(BaseModel):
 class AgentToRenderMessage(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    channel: Literal["stdout", "stderr"]
-    text: str
+    event: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    channel: Literal["stdout", "stderr"] = "stdout"
 
 
 class AgentRenderQueues:
@@ -39,11 +40,8 @@ class AgentRenderQueues:
     def pop_render_to_agent(self) -> RenderToAgentMessage:
         return self.render_to_agent.get()
 
-    def emit_stdout(self, text: str) -> None:
-        self.agent_to_render.put(AgentToRenderMessage(channel="stdout", text=text))
-
-    def emit_stderr(self, text: str) -> None:
-        self.agent_to_render.put(AgentToRenderMessage(channel="stderr", text=text))
+    def emit_event(self, event: str, payload: dict[str, Any] | None = None, *, channel: Literal["stdout", "stderr"] = "stdout") -> None:
+        self.agent_to_render.put(AgentToRenderMessage(event=event, payload=payload or {}, channel=channel))
 
     def drain_agent_to_render(self) -> list[AgentToRenderMessage]:
         drained: list[AgentToRenderMessage] = []
