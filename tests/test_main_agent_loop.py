@@ -75,3 +75,27 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
         {"role": "user", "content": "MAIN::task"},
         {"role": "assistant", "content": "codex output"},
     ]
+
+
+def test_main_agent_loop_reset_round_state_clears_histories() -> None:
+    user_session = SessionManager(max_messages=4)
+    codex_session = SessionManager(max_messages=4)
+    loop = MainAgentLoop(
+        client=object(),
+        manager_model="gpt-5.4-mini",
+        system_prompt="system prompt",
+        session_manager=user_session,
+        codex_session_manager=codex_session,
+    )
+
+    loop.goal = "goal"
+    loop.current_message = "task"
+    user_session.add_message(role="user", content="u")
+    codex_session.add_message(role="assistant", content="a")
+
+    loop.reset_round_state()
+
+    assert loop.goal == ""
+    assert loop.current_message == ""
+    assert loop.get_user_history() == []
+    assert loop.get_codex_history() == []
