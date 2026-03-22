@@ -10,7 +10,7 @@ from sla.config import SupervisorConfig, load_supervisor_config
 def test_defaults_from_empty_dict() -> None:
     cfg = SupervisorConfig.from_dict({})
     warmup_prompt_file = (
-        Path(__file__).resolve().parents[1] / "src" / "sla" / "prompts" / "worker_warmup_prompt.md"
+        Path(__file__).resolve().parents[1] / "src" / "sla" / "resources" / "prompts" / "worker_warmup_prompt.md"
     )
 
     assert cfg.task is None

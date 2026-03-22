@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from sla.prompts.prompt_loader import PromptLoader
+from sla.infrastructure.prompts.prompt_loader import PromptLoader
 
 
 def test_prompt_loader_reads_markdown_prompt(tmp_path: Path) -> None:

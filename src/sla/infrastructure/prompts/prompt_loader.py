@@ -5,7 +5,7 @@ from pathlib import Path
 
 class PromptLoader:
     def __init__(self, prompts_dir: Path | None = None) -> None:
-        self.prompts_dir = prompts_dir or (Path(__file__).resolve().parent.parent / "prompts")
+        self.prompts_dir = prompts_dir or (Path(__file__).resolve().parents[2] / "resources" / "prompts")
         self._cache: dict[str, str] = {}
 
     def load(self, prompt_name: str) -> str:

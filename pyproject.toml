@@ -33,4 +33,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 codex_supervisor = ["default/*"]
-sla.prompts = ["*.md"]
+"sla.resources.prompts" = ["*.md"]

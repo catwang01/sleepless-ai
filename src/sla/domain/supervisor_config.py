@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from sla.prompts.prompt_loader import PromptLoader
+from sla.infrastructure.prompts.prompt_loader import PromptLoader
 
 
 _PROMPT_LOADER = PromptLoader()
