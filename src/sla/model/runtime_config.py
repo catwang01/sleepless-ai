@@ -34,15 +34,6 @@ class RuntimeConfig(BaseModel):
     ui_dist_dir: Path | None
 
     @classmethod
-    def resolve_commit_message_model(cls, manager_model: str | None, manager_models: list[str] | None) -> str:
-        if isinstance(manager_model, str) and manager_model.strip():
-            return manager_model.strip()
-        for model in manager_models or []:
-            if isinstance(model, str) and model.strip():
-                return model.strip()
-        return "gpt-5.4-mini"
-
-    @classmethod
     def from_config_and_args(
         cls,
         *,
@@ -56,6 +47,14 @@ class RuntimeConfig(BaseModel):
         base_url = args.base_url if args.base_url is not None else manager_cfg.base_url
         api_key = args.api_key if args.api_key is not None else manager_cfg.api_key
         proxy_env, clear_proxy_env = config.workers.proxy.to_env()
+        resolver = getattr(manager_cfg, "resolve_commit_message_model", None)
+        if callable(resolver):
+            commit_message_model = resolver()
+        else:
+            commit_message_model = cls._resolve_commit_message_model_fallback(
+                manager_model=getattr(manager_cfg, "model", None),
+                manager_models=manager_models,
+            )
         return cls(
             config_path=args.config,
             repo_path=Path(args.repo_path or config.workers.repo_path).resolve(),
@@ -68,7 +67,7 @@ class RuntimeConfig(BaseModel):
             clear_proxy_env=clear_proxy_env,
             manager_model=manager_model,
             judge_model=judge_model,
-            commit_message_model=cls.resolve_commit_message_model(config.manager.model, manager_models),
+            commit_message_model=commit_message_model,
             base_url=base_url,
             api_key=api_key,
             max_rounds=args.max_rounds,
@@ -81,3 +80,16 @@ class RuntimeConfig(BaseModel):
             ui_port=int(args.ui_port),
             ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
         )
+
+    @staticmethod
+    def _resolve_commit_message_model_fallback(
+        *,
+        manager_model: str | None,
+        manager_models: list[str] | None,
+    ) -> str:
+        if isinstance(manager_model, str) and manager_model.strip():
+            return manager_model.strip()
+        for model in manager_models or []:
+            if isinstance(model, str) and model.strip():
+                return model.strip()
+        return "gpt-5.4-mini"
