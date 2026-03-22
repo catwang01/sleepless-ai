@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from sla.domain.main_agent_loop import MainAgentLoop
-from sla.services.session_manager import SessionManager
+from sla.infrastructure.session_manager import SessionManager
 import sla.domain.main_agent_loop as main_agent_loop_module
 
 

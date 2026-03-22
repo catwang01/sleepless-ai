@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sla.services.session_manager import SessionManager
+from sla.infrastructure.session_manager import SessionManager
 
 
 def test_model_history_add_get_and_trim() -> None:

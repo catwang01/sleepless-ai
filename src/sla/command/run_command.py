@@ -11,7 +11,7 @@ from sla.models.runtime_config import RuntimeConfig
 from sla.presentation.tui.statusline import _render_statusline, _resolve_statusline_worktree_name
 from sla.domain.main_agent_loop import AgentLoopRunner, MainAgentLoop
 from sla.infrastructure.in_memory_agent_render_queue import InMemoryAgentRenderQueue
-from sla.services.session_manager import SessionManager
+from sla.infrastructure.session_manager import SessionManager
 
 
 class RunLoopDeps(BaseModel):

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from sla.services.session_manager import SessionManager
+from sla.infrastructure.session_manager import SessionManager
 
 
 def test_session_manager_keeps_recent_message_history() -> None:
