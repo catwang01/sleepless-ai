@@ -112,6 +112,8 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert first_round["messages"][0]["content"] == "initial task"
     assert saved_payload["presentation"]["rounds"][0]["messages"][0]["content"] == "initial task"
     assert saved_payload["rounds"][1]["session_id"] == "sess_123"
+    assert saved_payload["rounds"][0]["round"] == 1
+    assert saved_payload["rounds"][1]["round"] == 1
     assert first_round["codex_token_usage"] == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
     assert saved_payload["codex_session_id"] == "sess_123"

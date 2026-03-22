@@ -346,6 +346,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                             if next_goal.strip() == "/merge":
                                 _merge_if_requested("/merge")
                                 continue
+                            session_round_count = 0
                             goal = next_goal
                             current_message = main_agent_loop.explain_user_message(user_message=next_goal, goal=goal)
                             print(f"[Main Agent] message for codex:\n{current_message}")
