@@ -765,12 +765,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _parse_args_with_parser(parser: argparse.ArgumentParser, argv: list[str] | None = None) -> argparse.Namespace:
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    known = {"init", "run", "resume", "help", "-h", "--help"}
-    if raw_args and raw_args[0] not in known:
-        raw_args = ["run", *raw_args]
-    if not raw_args:
-        raw_args = ["help"]
-    return parser.parse_args(raw_args)
+    return parser.parse_args(raw_args or ["help"])
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

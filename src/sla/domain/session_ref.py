@@ -8,7 +8,7 @@ from typing import Any
 from typing import Mapping
 from typing import Sequence
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
 INIT_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$")
@@ -16,9 +16,9 @@ INIT_TIME_FORMAT = "%Y-%m-%d-%H-%M"
 
 
 class SessionRef(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore", populate_by_name=True)
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
-    session_id: str = Field(validation_alias=AliasChoices("session_id", "id"))
+    session_id: str
     init_time: str
 
     @staticmethod
@@ -77,11 +77,8 @@ class SessionRef(BaseModel):
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> SessionRef:
-        raw_session_id = payload.get("session_id")
-        if not isinstance(raw_session_id, str) or not raw_session_id.strip():
-            raw_session_id = payload.get("id")
         return cls.create(
-            session_id=raw_session_id,
+            session_id=payload.get("session_id"),
             init_time=payload.get("init_time"),
             created_at=payload.get("created_at"),
         )
@@ -164,26 +161,10 @@ class SessionRef(BaseModel):
                 return session
 
         session_id: str | None = None
-        for candidate in (session_payload,):
-            if not isinstance(candidate, Mapping):
-                continue
-            raw_id = candidate.get("session_id")
-            if not isinstance(raw_id, str) or not raw_id.strip():
-                raw_id = candidate.get("id")
+        if isinstance(session_payload, Mapping):
+            raw_id = session_payload.get("session_id")
             if isinstance(raw_id, str) and raw_id.strip():
                 session_id = raw_id.strip()
-                break
-
-        if not session_id:
-            rounds = payload.get("rounds")
-            if isinstance(rounds, list):
-                for round_record in reversed(rounds):
-                    if not isinstance(round_record, Mapping):
-                        continue
-                    raw_id = round_record.get("session_id")
-                    if isinstance(raw_id, str) and raw_id.strip():
-                        session_id = raw_id.strip()
-                        break
 
         if not session_id:
             return None
@@ -217,19 +198,8 @@ class SessionRef(BaseModel):
         session_payload = payload.get("session")
         if isinstance(session_payload, Mapping):
             raw = session_payload.get("session_id")
-            if not isinstance(raw, str) or not raw.strip():
-                raw = session_payload.get("id")
             if isinstance(raw, str) and raw.strip():
                 return raw.strip()
-
-        rounds = payload.get("rounds")
-        if isinstance(rounds, list):
-            for round_record in reversed(rounds):
-                if not isinstance(round_record, Mapping):
-                    continue
-                raw = round_record.get("session_id")
-                if isinstance(raw, str) and raw.strip():
-                    return raw.strip()
         return None
 
 
@@ -238,4 +208,3 @@ __all__ = [
     "INIT_TIME_RE",
     "INIT_TIME_FORMAT",
 ]
-

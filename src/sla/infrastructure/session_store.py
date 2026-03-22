@@ -17,11 +17,8 @@ def resolve_conversation_log_path(
     rounds: list[dict[str, Any]],
     session: dict[str, Any] | None = None,
 ) -> Path:
+    _ = rounds
     resolved_session = SessionRef.try_from_dict(session) if isinstance(session, dict) else None
-    if resolved_session is None:
-        fallback_session = SessionRef.from_rounds(rounds)
-        if fallback_session is not None:
-            resolved_session = fallback_session
 
     session_id = resolved_session.session_id if resolved_session else None
     timestamp = resolved_session.init_time if resolved_session else datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M")

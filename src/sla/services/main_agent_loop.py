@@ -171,11 +171,9 @@ def build_round_messages(message: str, codex_result: dict[str, Any], decision: d
         {"role": "main agent", "content": json.dumps(decision, ensure_ascii=False)},
     ]
     judge_user_prompt = ""
-    for field in ("user_prompt", "prompt"):
-        value = decision.get(field)
-        if isinstance(value, str) and value.strip():
-            judge_user_prompt = value.strip()
-            break
+    value = decision.get("user_prompt")
+    if isinstance(value, str) and value.strip():
+        judge_user_prompt = value.strip()
     if judge_user_prompt:
         messages.append({"role": "judge", "content": judge_user_prompt})
     return messages
@@ -294,9 +292,6 @@ class MainAgentLoop:
         value = decision.get("user_prompt")
         if isinstance(value, str):
             return value.strip()
-        fallback = decision.get("prompt")
-        if isinstance(fallback, str):
-            return fallback.strip()
         return ""
 
     def get_user_history(self, count: int | None = None) -> list[dict[str, str]]:

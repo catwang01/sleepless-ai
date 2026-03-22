@@ -88,7 +88,7 @@ def test_session_model_represents_complete_conversation() -> None:
     assert dumped["entries"][2]["nested_dialogues"][1]["content"] == "step1-done"
 
 
-def test_session_model_accepts_legacy_id_field() -> None:
+def test_session_model_rejects_legacy_id_field() -> None:
     session = Session.model_validate({"id": "sess_legacy_001", "status": "running"})
 
-    assert session.session_id == "sess_legacy_001"
+    assert session.session_id is None

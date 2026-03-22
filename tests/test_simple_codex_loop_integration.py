@@ -123,22 +123,19 @@ def test_resolve_conversation_log_path_rewrites_legacy_default_name_without_sess
         module.resolve_conversation_log_path(".sla/sessions/conversation.json", rounds)
 
 
-def test_resolve_conversation_log_path_prefers_top_level_session_placeholder() -> None:
+def test_resolve_conversation_log_path_requires_session_id_field() -> None:
     module = _load_module()
-    rounds = [{"session_id": "sess_legacy_round_value"}]
-
-    path = module.resolve_conversation_log_path(
-        ".sla/sessions/{session_id}.json",
-        rounds,
-        session={"id": "sess_top_level_001"},
-    )
-
-    assert path.name == "sess_top_level_001.json"
+    with pytest.raises(ValueError, match="Session id is required"):
+        module.resolve_conversation_log_path(
+            ".sla/sessions/{session_id}.json",
+            rounds=[],
+            session={"id": "sess_top_level_001"},
+        )
 
 
 def test_resolve_conversation_log_path_prefers_top_level_session_id_placeholder() -> None:
     module = _load_module()
-    rounds = [{"session_id": "sess_legacy_round_value"}]
+    rounds: list[dict[str, object]] = []
 
     path = module.resolve_conversation_log_path(
         ".sla/sessions/{session_id}.json",
@@ -167,7 +164,7 @@ def test_resolve_conversation_log_path_supports_init_time_placeholder() -> None:
     path = module.resolve_conversation_log_path(
         ".sla/sessions/{session_id}_{init_time}.dat",
         rounds=[],
-        session={"id": "sess_top_level_001", "init_time": "2026-03-22-12-30"},
+        session={"session_id": "sess_top_level_001", "init_time": "2026-03-22-12-30"},
     )
 
     assert path.name == "sess_top_level_001_2026-03-22-12-30.dat"
@@ -216,7 +213,7 @@ def test_resolve_resume_session_id_from_conversation_log(tmp_path: Path) -> None
     assert session_id == "sess_latest_789"
 
 
-def test_resolve_resume_session_id_from_top_level_session_in_conversation_log(tmp_path: Path) -> None:
+def test_resolve_resume_session_id_requires_session_id_field(tmp_path: Path) -> None:
     module = _load_module()
     conversation_path = tmp_path / "conversation.json"
     conversation_path.write_text(
@@ -230,7 +227,7 @@ def test_resolve_resume_session_id_from_top_level_session_in_conversation_log(tm
 
     session_id = module.resolve_resume_session_id(str(conversation_path))
 
-    assert session_id == "sess_top_level_888"
+    assert session_id is None
 
 
 def test_resolve_resume_session_id_from_top_level_session_id_in_conversation_log(tmp_path: Path) -> None:
@@ -450,29 +447,22 @@ def test_resolve_resume_session_data_path_keeps_sessions_isolated(tmp_path: Path
     assert resolved_a != resolved_b
 
 
-def test_parse_args_defaults_legacy_options_to_run_subcommand() -> None:
+def test_parse_args_requires_explicit_subcommand_for_run_options() -> None:
     module = _load_module()
-
-    args = module._parse_args(["--config", "dummy.json", "--max-rounds", "3"])
-
-    assert args.command == "run"
-    assert args.config == "dummy.json"
-    assert args.max_rounds == 3
+    with pytest.raises(SystemExit):
+        module._parse_args(["--config", "dummy.json", "--max-rounds", "3"])
 
 
-def test_parse_args_supports_verbose_flag_for_legacy_run_mode() -> None:
+def test_parse_args_requires_explicit_subcommand_for_verbose() -> None:
     module = _load_module()
-
-    args = module._parse_args(["--verbose", "--config", "dummy.json"])
-
-    assert args.command == "run"
-    assert args.verbose is True
+    with pytest.raises(SystemExit):
+        module._parse_args(["--verbose", "--config", "dummy.json"])
 
 
 def test_parse_args_defaults_max_rounds_to_20() -> None:
     module = _load_module()
 
-    args = module._parse_args(["--config", "dummy.json"])
+    args = module._parse_args(["run", "--config", "dummy.json"])
 
     assert args.command == "run"
     assert args.max_rounds == 20
