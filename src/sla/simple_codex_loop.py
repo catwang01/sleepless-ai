@@ -434,21 +434,21 @@ def _continue_rebase_with_conflict_resolution(repo_path: Path) -> tuple[bool, li
     resolved_conflicts: list[str] = []
     while True:
         conflict_files = _list_conflicted_files(repo_path)
-        if not conflict_files:
-            continue_result = _git_cmd(["-c", "core.editor=true", "rebase", "--continue"], cwd=repo_path)
-            if continue_result.returncode == 0:
-                return True, resolved_conflicts, ""
-            # No unresolved paths but rebase still failed, treat as fatal.
-            return False, resolved_conflicts, continue_result.stderr.strip()
-
-        ok, err = _resolve_conflicted_files(repo_path, conflict_files, side="theirs")
-        if not ok:
-            return False, resolved_conflicts, err
-        resolved_conflicts.extend(conflict_files)
+        if conflict_files:
+            ok, err = _resolve_conflicted_files(repo_path, conflict_files, side="theirs")
+            if not ok:
+                return False, resolved_conflicts, err
+            resolved_conflicts.extend(conflict_files)
 
         continue_result = _git_cmd(["-c", "core.editor=true", "rebase", "--continue"], cwd=repo_path)
         if continue_result.returncode == 0:
-            return True, resolved_conflicts, ""
+            next_conflicts = _list_conflicted_files(repo_path)
+            if not next_conflicts:
+                return True, resolved_conflicts, ""
+            continue
+        retry_conflicts = _list_conflicted_files(repo_path)
+        if not retry_conflicts:
+            return False, resolved_conflicts, continue_result.stderr.strip()
 
 
 def _prepare_codex_worktree(repo_path: Path) -> dict[str, str]:
@@ -576,6 +576,17 @@ def merge_codex_worktree(
                 "stderr": rebase_result.stderr,
                 "branch": branch,
                 "main_branch": main_branch,
+            }
+        initial_ok, initial_err = _resolve_conflicted_files(base_repo_path, rebase_conflicts, side="theirs")
+        if not initial_ok:
+            _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
+            return {
+                "merged": False,
+                "error": "git rebase conflict resolution failed",
+                "stderr": initial_err,
+                "branch": branch,
+                "main_branch": main_branch,
+                "rebase_conflicts": sorted(set(rebase_conflicts)),
             }
         rebase_ok, resolved_rebase_conflicts, rebase_err = _continue_rebase_with_conflict_resolution(base_repo_path)
         rebase_conflicts = sorted(set(rebase_conflicts + resolved_rebase_conflicts))

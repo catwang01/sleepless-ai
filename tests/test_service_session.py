@@ -42,6 +42,28 @@ def test_session_load_raises_for_invalid_init_time(tmp_path: Path) -> None:
         Session.load(path)
 
 
+def test_session_load_raises_when_session_id_missing(tmp_path: Path) -> None:
+    path = tmp_path / "missing-id.json"
+    path.write_text(
+        json.dumps({"init_time": "2026-03-22-12-30"}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Field required"):
+        Session.load(path)
+
+
+def test_session_load_raises_when_init_time_missing(tmp_path: Path) -> None:
+    path = tmp_path / "missing-init-time.json"
+    path.write_text(
+        json.dumps({"session_id": "sess_001"}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Field required"):
+        Session.load(path)
+
+
 def test_session_load_from_conversation_log(tmp_path: Path) -> None:
     path = tmp_path / "conversation.json"
     path.write_text(
@@ -87,3 +109,17 @@ def test_session_from_rounds_builds_session_with_provided_init_time() -> None:
     )
 
     assert session == Session.create(session_id="sess_round_001", init_time="2026-03-22-13-00")
+
+
+def test_session_load_from_conversation_log_returns_none_for_missing_fields(tmp_path: Path) -> None:
+    path = tmp_path / "conversation-missing-fields.json"
+    path.write_text(
+        json.dumps(
+            {
+                "session": {"id": "sess_001"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert Session.load_from_conversation_log(path) is None
