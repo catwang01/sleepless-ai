@@ -723,7 +723,7 @@ def merge_codex_worktree(
                 "merge_resolution_log": merge_resolution_log,
             }
 
-    merge_result = _git_cmd(["merge", "--no-ff", "--no-edit", "-X", "ours", branch], cwd=base_repo_path)
+    merge_result = _git_cmd(["merge", "--squash", branch], cwd=base_repo_path)
     merge_conflicts: list[str] = []
     if merge_result.returncode != 0:
         merge_conflicts = _list_conflicted_files(base_repo_path)
@@ -762,20 +762,20 @@ def merge_codex_worktree(
                 "merge_resolution_log": merge_resolution_log,
             }
 
-        merge_commit = _git_cmd(["commit", "--no-edit"], cwd=base_repo_path)
-        if merge_commit.returncode != 0:
-            return {
-                "merged": False,
-                "error": "git merge commit failed",
-                "returncode": merge_commit.returncode,
-                "stderr": merge_commit.stderr,
-                "branch": branch,
-                "main_branch": main_branch,
-                "rebase_conflicts": rebase_conflicts,
-                "merge_conflicts": merge_conflicts,
-                "rebase_resolution_log": rebase_resolution_log,
-                "merge_resolution_log": merge_resolution_log,
-            }
+    merge_commit = _git_cmd(["commit", "--no-edit"], cwd=base_repo_path)
+    if merge_commit.returncode != 0:
+        return {
+            "merged": False,
+            "error": "git merge commit failed",
+            "returncode": merge_commit.returncode,
+            "stderr": merge_commit.stderr,
+            "branch": branch,
+            "main_branch": main_branch,
+            "rebase_conflicts": rebase_conflicts,
+            "merge_conflicts": merge_conflicts,
+            "rebase_resolution_log": rebase_resolution_log,
+            "merge_resolution_log": merge_resolution_log,
+        }
 
     main_ref_after = _resolve_ref(base_repo_path, main_branch)
 
