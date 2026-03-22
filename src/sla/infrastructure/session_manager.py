@@ -36,6 +36,7 @@ class SessionManager:
         self._conversation_payload: dict[str, Any] | None = None
         self._session_entries: list[dict[str, Any]] = []
         self._path_session = SessionRef.create(session_id=self._session_id)
+        self._worktree_session: dict[str, Any] | None = None
 
     @property
     def conversation_log_path(self) -> Path | None:
@@ -58,6 +59,25 @@ class SessionManager:
     def _build_session_ref(self) -> dict[str, str]:
         return self._path_session.to_dict()
 
+    @staticmethod
+    def _normalize_worktree_session(value: Any) -> dict[str, Any] | None:
+        if not isinstance(value, dict):
+            return None
+        path_value = value.get("path")
+        branch_value = value.get("branch")
+        if not isinstance(path_value, str) or not path_value.strip():
+            return None
+        if not isinstance(branch_value, str) or not branch_value.strip():
+            return None
+        normalized: dict[str, Any] = {
+            "path": path_value.strip(),
+            "branch": branch_value.strip(),
+        }
+        session_id = SessionManager.normalize_session_id(value.get("session_id"))
+        if session_id:
+            normalized["session_id"] = session_id
+        return normalized
+
     def start_conversation(
         self,
         *,
@@ -68,6 +88,7 @@ class SessionManager:
         sla_session_id: str,
         max_rounds: int,
         created_at: str | None = None,
+        worktree_session: dict[str, Any] | None = None,
     ) -> None:
         created_value = created_at or self._now_iso()
         normalized_sla_session_id = self.normalize_session_id(sla_session_id)
@@ -77,6 +98,7 @@ class SessionManager:
                 created_at=created_value,
             )
 
+        self._worktree_session = self._normalize_worktree_session(worktree_session)
         session_ref = self._build_session_ref()
         session_payload = ConversationSession(
             session_id=codex_session_id,
@@ -89,6 +111,7 @@ class SessionManager:
                 "round_count": 0,
                 "codex_token_usage_total": {},
                 "session_ref": session_ref,
+                "active_worktree_session": self._worktree_session,
             },
         )
         self._conversation_payload = {
@@ -100,9 +123,28 @@ class SessionManager:
             "sla_session_id": sla_session_id,
             "max_rounds": max_rounds,
             "session_ref": session_ref,
+            "worktree_session": self._worktree_session,
             "session": session_payload.model_dump(mode="json", exclude_none=True),
             "codex_token_usage_total": {},
         }
+        self._flush_if_needed()
+
+    def set_worktree_session(self, worktree_session: dict[str, Any] | None) -> None:
+        self._worktree_session = self._normalize_worktree_session(worktree_session)
+        if not isinstance(self._conversation_payload, dict):
+            return
+        self._conversation_payload["worktree_session"] = self._worktree_session
+        status = self._conversation_payload.get("status")
+        codex_session_id = self._conversation_payload.get("codex_session_id")
+        normalized_status = status if isinstance(status, str) and status.strip() else "running"
+        normalized_codex = self.normalize_session_id(codex_session_id)
+        codex_token_usage_total = self.get_codex_token_usage_total()
+        self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total
+        self._refresh_session_payload(
+            status=normalized_status,
+            codex_session_id=normalized_codex,
+            codex_token_usage_total=codex_token_usage_total,
+        )
         self._flush_if_needed()
 
     def _append_round_entries(self, round_record: dict[str, Any]) -> None:
@@ -142,6 +184,7 @@ class SessionManager:
             "codex_returncode": round_record.get("codex_returncode"),
             "session_id_missing": round_record.get("session_id_missing"),
             "codex_token_usage": round_record.get("codex_token_usage"),
+            "worktree_session": self._normalize_worktree_session(round_record.get("worktree_session")),
         }
 
         self._session_entries.append({
@@ -257,9 +300,11 @@ class SessionManager:
                 "round_count": self._round_count_from_entries(),
                 "codex_token_usage_total": codex_token_usage_total,
                 "session_ref": self._build_session_ref(),
+                "active_worktree_session": self._worktree_session,
             },
         )
         self._conversation_payload["session_ref"] = self._build_session_ref()
+        self._conversation_payload["worktree_session"] = self._worktree_session
         self._conversation_payload["session"] = session_payload.model_dump(mode="json", exclude_none=True)
 
     def record_round(
@@ -275,6 +320,7 @@ class SessionManager:
         self._conversation_payload["goal"] = goal
         self._conversation_payload["status"] = status
         self._conversation_payload["codex_session_id"] = codex_session_id
+        self._worktree_session = self._normalize_worktree_session(round_record.get("worktree_session"))
         self._append_round_entries(round_record)
         codex_token_usage_total = self.get_codex_token_usage_total()
         self._conversation_payload["codex_token_usage_total"] = codex_token_usage_total

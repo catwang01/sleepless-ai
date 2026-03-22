@@ -28,6 +28,7 @@ from sla.domain.commit_message_policy import (
     normalize_commit_message as _normalize_commit_message,
 )
 from sla.infrastructure.session_store import (
+    read_latest_worktree_session_from_conversation_log,
     read_latest_session_id_from_conversation_log,
     read_latest_session_ref_from_conversation_log,
     resolve_conversation_log_path,
@@ -679,10 +680,22 @@ def _run_init(args: argparse.Namespace) -> int:
 
 
 def _run_loop(args: argparse.Namespace) -> int:
+    def _resolve_resume_worktree_session(resume_value: str | None) -> dict[str, Any] | None:
+        if resume_value is None:
+            return None
+        value = resume_value.strip()
+        if not value:
+            return None
+        candidate = Path(value).expanduser()
+        if not candidate.exists() or not candidate.is_file():
+            return None
+        return read_latest_worktree_session_from_conversation_log(candidate)
+
     deps = RunLoopDeps(
         load_supervisor_config=load_supervisor_config,
         openai_client_factory=OpenAI,
         resolve_resume_session_id=resolve_resume_session_id,
+        resolve_resume_worktree_session=_resolve_resume_worktree_session,
         prompt_task=prompt_task,
         run_codex_exec=run_codex_exec,
         merge_codex_worktree=merge_codex_worktree,

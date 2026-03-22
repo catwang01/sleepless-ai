@@ -20,6 +20,7 @@ class RunLoopDeps(BaseModel):
     load_supervisor_config: Any
     openai_client_factory: Any
     resolve_resume_session_id: Any
+    resolve_resume_worktree_session: Any
     prompt_task: Any
     run_codex_exec: Any
     merge_codex_worktree: Any
@@ -60,6 +61,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     queues = InMemoryAgentRenderQueue()
     runtime: RuntimeConfig | None = None
     active_session_id: str | None = None
+    initial_worktree_session: dict[str, Any] | None = None
 
     def _build_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> list[str]:
         quoted_config = shlex.quote(config_path)
@@ -156,6 +158,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         return 2
 
     active_session_id = SessionManager.normalize_session_id(deps.resolve_resume_session_id(runtime.resume))
+    initial_worktree_session = deps.resolve_resume_worktree_session(runtime.resume)
 
     if runtime.resume and not active_session_id:
         _emit_event(
@@ -203,6 +206,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     result = runner.run(
         initial_message_seed=next_message_seed,
         active_session_id=active_session_id,
+        initial_worktree_session=initial_worktree_session,
     )
 
     _render_pending_events()

@@ -370,6 +370,7 @@ class AgentLoopRunner:
         *,
         initial_message_seed: str | None,
         active_session_id: str | None,
+        initial_worktree_session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         runtime = self.main_agent_loop.runtime_config
         if runtime is None:
@@ -393,7 +394,7 @@ class AgentLoopRunner:
         current_message = ""
         final_status = "no_task"
         exit_code = 1
-        worktree_session: dict[str, Any] | None = None
+        worktree_session: dict[str, Any] | None = initial_worktree_session
         session_round_count = 0
         statusline_total_tokens = 0
 
@@ -414,6 +415,7 @@ class AgentLoopRunner:
             sla_session_id=sla_session_id,
             max_rounds=max_rounds,
             created_at=created_at,
+            worktree_session=worktree_session,
         )
         conversation_log_path = conversation_session.sync_conversation_log_path(
             path_text=conversation_log_arg,
@@ -451,6 +453,7 @@ class AgentLoopRunner:
                     {"trigger": trigger, "merged_branch": merge_result.get("merged_branch")},
                 )
                 worktree_session = None
+                conversation_session.set_worktree_session(None)
                 _refresh_statusline()
                 return
             if merge_result.get("skipped"):
@@ -517,6 +520,7 @@ class AgentLoopRunner:
 
                         if isinstance(codex_result.get("worktree_session"), dict):
                             worktree_session = codex_result["worktree_session"]
+                            conversation_session.set_worktree_session(worktree_session)
                         round_session_id = SessionManager.normalize_session_id(codex_result.get("session_id")) or active_session_id
                         if round_session_id:
                             active_session_id = round_session_id
@@ -577,6 +581,7 @@ class AgentLoopRunner:
                             "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
                             "judge_decision": decision,
                             "judge_user_prompt": judge_user_prompt,
+                            "worktree_session": worktree_session,
                             "messages": self.build_round_messages(current_message, codex_result, decision),
                         }
                         running_session_id = conversation_session.resolve_latest_session_id(active_session_id)

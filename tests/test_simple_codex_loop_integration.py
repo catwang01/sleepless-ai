@@ -332,6 +332,58 @@ def test_read_latest_session_ref_from_conversation_log_returns_none_for_invalid_
     assert ref is None
 
 
+def test_read_latest_worktree_session_from_conversation_log_reads_top_level_field(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "worktree_session": {
+                    "path": "/tmp/worktree-1",
+                    "branch": "codex-loop-1",
+                    "session_id": "sess_top_level_001",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    worktree = module.read_latest_worktree_session_from_conversation_log(conversation_path)
+
+    assert worktree == {
+        "path": "/tmp/worktree-1",
+        "branch": "codex-loop-1",
+        "session_id": "sess_top_level_001",
+    }
+
+
+def test_read_latest_worktree_session_from_conversation_log_falls_back_to_session_metadata(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "session": {
+                    "metadata": {
+                        "active_worktree_session": {
+                            "path": "/tmp/worktree-2",
+                            "branch": "codex-loop-2",
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    worktree = module.read_latest_worktree_session_from_conversation_log(conversation_path)
+
+    assert worktree == {
+        "path": "/tmp/worktree-2",
+        "branch": "codex-loop-2",
+    }
+
+
 def test_resolve_session_data_path_builds_expected_filename(tmp_path: Path) -> None:
     module = _load_module()
 
