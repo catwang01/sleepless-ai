@@ -639,7 +639,6 @@ class AgentLoopRunner:
         if resolved_final_path != conversation_log_path:
             conversation_log_path = resolved_final_path
         conversation_session.flush()
-        conversation_session.get_conversation_payload()
         self.emit_event("conversation_log_written", {"path": str(conversation_log_path)})
         self.emit_event("conversation_json_endpoint", {})
 
