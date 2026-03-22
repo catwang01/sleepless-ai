@@ -4,6 +4,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from sla.prompts.prompt_loader import PromptLoader
+
+
+_PROMPT_LOADER = PromptLoader()
+
+
+def _default_warmup_prompt() -> str:
+    return _PROMPT_LOADER.load_prompt("worker_warmup_prompt")
+
 
 class ProxyConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -41,10 +50,7 @@ class WorkersConfig(BaseModel):
     full_auto: bool = True
     use_git_worktree: bool = True
     warmup: bool = False
-    warmup_prompt: str = (
-        "You are worker {worker_id} managed by a parent supervisor. "
-        "Reply with exactly: READY-{worker_id}"
-    )
+    warmup_prompt: str = Field(default_factory=_default_warmup_prompt)
     proxy: ProxyConfig = Field(default_factory=ProxyConfig)
 
 

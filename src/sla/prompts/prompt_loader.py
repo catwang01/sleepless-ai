@@ -9,6 +9,9 @@ class PromptLoader:
         self._cache: dict[str, str] = {}
 
     def load(self, prompt_name: str) -> str:
+        return self.load_prompt(prompt_name)
+
+    def load_prompt(self, prompt_name: str, **format_kwargs: str) -> str:
         normalized_name = (prompt_name or "").strip()
         if not normalized_name:
             raise ValueError("prompt_name must be a non-empty string")
@@ -26,5 +29,11 @@ class PromptLoader:
             raise ValueError(f"Prompt file is empty: {path}")
 
         self._cache[filename] = content
-        return content
+        if not format_kwargs:
+            return content
 
+        try:
+            return content.format(**format_kwargs)
+        except KeyError as exc:
+            missing_key = exc.args[0]
+            raise ValueError(f"Missing prompt format key: {missing_key}") from exc

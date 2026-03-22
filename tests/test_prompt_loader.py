@@ -47,3 +47,25 @@ def test_prompt_loader_uses_cached_result(tmp_path: Path) -> None:
 
     assert first == "v1"
     assert second == "v1"
+
+
+def test_prompt_loader_formats_template_variables(tmp_path: Path) -> None:
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    (prompts_dir / "worker_warmup_prompt.md").write_text(
+        "Worker {worker_id} says READY-{worker_id}",
+        encoding="utf-8",
+    )
+    loader = PromptLoader(prompts_dir=prompts_dir)
+
+    assert loader.load_prompt("worker_warmup_prompt", worker_id="7") == "Worker 7 says READY-7"
+
+
+def test_prompt_loader_raises_for_missing_format_variable(tmp_path: Path) -> None:
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    (prompts_dir / "worker_warmup_prompt.md").write_text("Worker {worker_id}", encoding="utf-8")
+    loader = PromptLoader(prompts_dir=prompts_dir)
+
+    with pytest.raises(ValueError, match="Missing prompt format key"):
+        loader.load_prompt("worker_warmup_prompt", unknown="1")
