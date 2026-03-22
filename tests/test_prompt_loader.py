@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from sla.services.prompt_loader import PromptLoader
+from sla.prompts.prompt_loader import PromptLoader
 
 
 def test_prompt_loader_reads_markdown_prompt(tmp_path: Path) -> None:
@@ -47,4 +47,3 @@ def test_prompt_loader_uses_cached_result(tmp_path: Path) -> None:
 
     assert first == "v1"
     assert second == "v1"
-

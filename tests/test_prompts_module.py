@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sla.services.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
+from sla.prompts.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 
 
 def test_prompts_are_loaded_from_markdown_files() -> None:
@@ -12,4 +12,3 @@ def test_prompts_are_loaded_from_markdown_files() -> None:
 
     assert JUDGE_SYSTEM_PROMPT == judge_prompt
     assert MAIN_AGENT_SYSTEM_PROMPT == main_prompt
-

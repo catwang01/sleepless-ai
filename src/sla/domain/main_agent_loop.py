@@ -10,8 +10,8 @@ from uuid import uuid4
 from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentEvent, RenderToAgentEventType
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
+from sla.prompts.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 from sla.services.openai_json_chat import chat_with_json_extraction
-from sla.services.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 from sla.utils.chat_result import extract_visible_text
 
 

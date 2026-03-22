@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sla.services.prompt_loader import PromptLoader
+from .prompt_loader import PromptLoader
 
 _PROMPT_LOADER = PromptLoader()
 
