@@ -136,7 +136,7 @@ class Session(BaseModel):
         payload = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("Invalid session payload")
-        return cls.from_dict(payload)
+        return cls.model_validate(payload)
 
     def resolve_path(self, *, storage_dir: Path, suffix: str = ".dat") -> Path:
         normalized_suffix = suffix if suffix.startswith(".") else f".{suffix}"

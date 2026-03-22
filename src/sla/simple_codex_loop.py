@@ -404,6 +404,53 @@ def _current_branch(repo_path: Path) -> str | None:
     return branch
 
 
+def _resolve_ref(repo_path: Path, ref: str) -> str | None:
+    result = _git_cmd(["rev-parse", ref], cwd=repo_path)
+    if result.returncode != 0:
+        return None
+    resolved = result.stdout.strip()
+    return resolved or None
+
+
+def _list_conflicted_files(repo_path: Path) -> list[str]:
+    result = _git_cmd(["diff", "--name-only", "--diff-filter=U"], cwd=repo_path)
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def _resolve_conflicted_files(repo_path: Path, files: list[str], *, side: str) -> tuple[bool, str]:
+    for path in files:
+        checkout = _git_cmd(["checkout", f"--{side}", "--", path], cwd=repo_path)
+        if checkout.returncode != 0:
+            return False, f"git checkout --{side} failed for {path}: {checkout.stderr.strip()}"
+        add = _git_cmd(["add", "--", path], cwd=repo_path)
+        if add.returncode != 0:
+            return False, f"git add failed for {path}: {add.stderr.strip()}"
+    return True, ""
+
+
+def _continue_rebase_with_conflict_resolution(repo_path: Path) -> tuple[bool, list[str], str]:
+    resolved_conflicts: list[str] = []
+    while True:
+        conflict_files = _list_conflicted_files(repo_path)
+        if conflict_files:
+            ok, err = _resolve_conflicted_files(repo_path, conflict_files, side="theirs")
+            if not ok:
+                return False, resolved_conflicts, err
+            resolved_conflicts.extend(conflict_files)
+
+        continue_result = _git_cmd(["-c", "core.editor=true", "rebase", "--continue"], cwd=repo_path)
+        if continue_result.returncode == 0:
+            next_conflicts = _list_conflicted_files(repo_path)
+            if not next_conflicts:
+                return True, resolved_conflicts, ""
+            continue
+        retry_conflicts = _list_conflicted_files(repo_path)
+        if not retry_conflicts:
+            return False, resolved_conflicts, continue_result.stderr.strip()
+
+
 def _prepare_codex_worktree(repo_path: Path) -> dict[str, str]:
     ts = int(time.time() * 1000)
     source_branch = _current_branch(repo_path)
@@ -500,15 +547,103 @@ def merge_codex_worktree(
         return {"merged": False, "skipped": True, "reason": "missing_worktree_branch"}
 
     worktree_path = Path(worktree_path_value)
-    merge_result = _git_cmd(["merge", "--no-ff", "--no-edit", branch], cwd=base_repo_path)
-    if merge_result.returncode != 0:
+    main_branch = _current_branch(base_repo_path)
+    if not isinstance(main_branch, str) or not main_branch.strip():
         return {
             "merged": False,
-            "error": "git merge failed",
-            "returncode": merge_result.returncode,
-            "stderr": merge_result.stderr,
+            "error": "unable to resolve current main branch",
+        }
+
+    main_ref_before = _resolve_ref(base_repo_path, main_branch)
+    worktree_ref = _resolve_ref(base_repo_path, branch)
+    if not worktree_ref:
+        return {
+            "merged": False,
+            "error": "unable to resolve worktree branch ref",
             "branch": branch,
         }
+
+    rebase_result = _git_cmd(["rebase", "-X", "theirs", branch], cwd=base_repo_path)
+    rebase_conflicts: list[str] = []
+    if rebase_result.returncode != 0:
+        rebase_conflicts = _list_conflicted_files(base_repo_path)
+        if not rebase_conflicts:
+            _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
+            return {
+                "merged": False,
+                "error": "git rebase failed",
+                "returncode": rebase_result.returncode,
+                "stderr": rebase_result.stderr,
+                "branch": branch,
+                "main_branch": main_branch,
+            }
+        initial_ok, initial_err = _resolve_conflicted_files(base_repo_path, rebase_conflicts, side="theirs")
+        if not initial_ok:
+            _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
+            return {
+                "merged": False,
+                "error": "git rebase conflict resolution failed",
+                "stderr": initial_err,
+                "branch": branch,
+                "main_branch": main_branch,
+                "rebase_conflicts": sorted(set(rebase_conflicts)),
+            }
+        rebase_ok, resolved_rebase_conflicts, rebase_err = _continue_rebase_with_conflict_resolution(base_repo_path)
+        rebase_conflicts = sorted(set(rebase_conflicts + resolved_rebase_conflicts))
+        if not rebase_ok:
+            _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
+            return {
+                "merged": False,
+                "error": "git rebase conflict resolution failed",
+                "stderr": rebase_err,
+                "branch": branch,
+                "main_branch": main_branch,
+                "rebase_conflicts": rebase_conflicts,
+            }
+
+    merge_result = _git_cmd(["merge", "--no-ff", "--no-edit", "-X", "ours", branch], cwd=base_repo_path)
+    merge_conflicts: list[str] = []
+    if merge_result.returncode != 0:
+        merge_conflicts = _list_conflicted_files(base_repo_path)
+        if not merge_conflicts:
+            return {
+                "merged": False,
+                "error": "git merge failed",
+                "returncode": merge_result.returncode,
+                "stderr": merge_result.stderr,
+                "branch": branch,
+                "main_branch": main_branch,
+                "main_ref_before": main_ref_before,
+                "worktree_ref": worktree_ref,
+                "rebase_conflicts": rebase_conflicts,
+            }
+
+        ok, err = _resolve_conflicted_files(base_repo_path, merge_conflicts, side="ours")
+        if not ok:
+            return {
+                "merged": False,
+                "error": "git merge conflict resolution failed",
+                "stderr": err,
+                "branch": branch,
+                "main_branch": main_branch,
+                "rebase_conflicts": rebase_conflicts,
+                "merge_conflicts": merge_conflicts,
+            }
+
+        merge_commit = _git_cmd(["commit", "--no-edit"], cwd=base_repo_path)
+        if merge_commit.returncode != 0:
+            return {
+                "merged": False,
+                "error": "git merge commit failed",
+                "returncode": merge_commit.returncode,
+                "stderr": merge_commit.stderr,
+                "branch": branch,
+                "main_branch": main_branch,
+                "rebase_conflicts": rebase_conflicts,
+                "merge_conflicts": merge_conflicts,
+            }
+
+    main_ref_after = _resolve_ref(base_repo_path, main_branch)
 
     remove_result = _git_cmd(["worktree", "remove", str(worktree_path), "--force"], cwd=base_repo_path)
     if remove_result.returncode != 0:
@@ -519,11 +654,23 @@ def merge_codex_worktree(
             "stderr": remove_result.stderr,
             "worktree_path": str(worktree_path),
             "branch": branch,
+            "main_branch": main_branch,
+            "main_ref_before": main_ref_before,
+            "main_ref_after": main_ref_after,
+            "worktree_ref": worktree_ref,
+            "rebase_conflicts": rebase_conflicts,
+            "merge_conflicts": merge_conflicts,
         }
 
     return {
         "merged": True,
         "merged_branch": branch,
+        "main_branch": main_branch,
+        "main_ref_before": main_ref_before,
+        "main_ref_after": main_ref_after,
+        "worktree_ref": worktree_ref,
+        "rebase_conflicts": rebase_conflicts,
+        "merge_conflicts": merge_conflicts,
         "removed_worktree_path": str(worktree_path),
     }
 
