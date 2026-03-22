@@ -2,6 +2,7 @@ from .codex_service import CodexService
 from .git_service import GitService
 from .main_agent_loop import MainAgentLoop
 from .model_history import ModelHistoryManager
+from .session import Session
 from .session_manager import SessionManager
 from .openai_json_chat import call_chat_completions
 from .openai_json_chat import chat_with_json_extraction
@@ -13,6 +14,7 @@ __all__ = [
     "GitService",
     "MainAgentLoop",
     "ModelHistoryManager",
+    "Session",
     "SessionManager",
     "call_chat_completions",
     "chat_with_json_extraction",

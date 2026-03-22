@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from typing import Mapping
+
+
+INIT_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$")
+INIT_TIME_FORMAT = "%Y-%m-%d-%H-%M"
+
+
+@dataclass(frozen=True, slots=True)
+class Session:
+    session_id: str
+    init_time: str
+
+    @staticmethod
+    def _normalize_session_id(value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Session id is required")
+        return value.strip()
+
+    @staticmethod
+    def _normalize_init_time(value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Session init_time is required")
+        normalized = value.strip()
+        if not INIT_TIME_RE.fullmatch(normalized):
+            raise ValueError("Invalid session init_time format, expected YYYY-MM-DD-HH-MM")
+        return normalized
+
+    @staticmethod
+    def _init_time_from_created_at(created_at: Any) -> str | None:
+        if not isinstance(created_at, str) or not created_at.strip():
+            return None
+        try:
+            parsed = datetime.fromisoformat(created_at.strip())
+        except ValueError:
+            return None
+        return parsed.astimezone(timezone.utc).strftime(INIT_TIME_FORMAT)
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        session_id: Any,
+        init_time: Any | None = None,
+        created_at: Any | None = None,
+        now: datetime | None = None,
+    ) -> Session:
+        normalized_session_id = cls._normalize_session_id(session_id)
+        if init_time is not None:
+            normalized_init_time = cls._normalize_init_time(init_time)
+        else:
+            normalized_init_time = cls._init_time_from_created_at(created_at)
+            if not normalized_init_time:
+                current = now.astimezone(timezone.utc) if isinstance(now, datetime) else datetime.now(timezone.utc)
+                normalized_init_time = current.strftime(INIT_TIME_FORMAT)
+        return cls(session_id=normalized_session_id, init_time=normalized_init_time)
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> Session:
+        raw_session_id = payload.get("session_id")
+        if not isinstance(raw_session_id, str) or not raw_session_id.strip():
+            raw_session_id = payload.get("id")
+        return cls.create(
+            session_id=raw_session_id,
+            init_time=payload.get("init_time"),
+            created_at=payload.get("created_at"),
+        )
+
+    @classmethod
+    def try_from_dict(cls, payload: Mapping[str, Any] | None) -> Session | None:
+        if not isinstance(payload, Mapping):
+            return None
+        try:
+            return cls.from_dict(payload)
+        except ValueError:
+            return None
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "id": self.session_id,
+            "session_id": self.session_id,
+            "init_time": self.init_time,
+        }
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> Session:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid session payload")
+        return cls.from_dict(payload)
+
+    def resolve_path(self, *, storage_dir: Path, suffix: str = ".dat") -> Path:
+        normalized_suffix = suffix if suffix.startswith(".") else f".{suffix}"
+        return (storage_dir / f"{self.session_id}_{self.init_time}{normalized_suffix}").resolve()
+
+    @classmethod
+    def from_conversation_payload(cls, payload: Mapping[str, Any]) -> Session | None:
+        if not isinstance(payload, Mapping):
+            return None
+
+        session_payload = payload.get("session") if isinstance(payload.get("session"), Mapping) else None
+        metadata = (
+            session_payload.get("metadata")
+            if isinstance(session_payload, Mapping) and isinstance(session_payload.get("metadata"), Mapping)
+            else None
+        )
+
+        for candidate in (payload.get("session_ref"), metadata.get("session_ref") if isinstance(metadata, Mapping) else None):
+            session = cls.try_from_dict(candidate)
+            if session is not None:
+                return session
+
+        session_id: str | None = None
+        for candidate in (session_payload,):
+            if not isinstance(candidate, Mapping):
+                continue
+            raw_id = candidate.get("session_id")
+            if not isinstance(raw_id, str) or not raw_id.strip():
+                raw_id = candidate.get("id")
+            if isinstance(raw_id, str) and raw_id.strip():
+                session_id = raw_id.strip()
+                break
+
+        if not session_id:
+            rounds = payload.get("rounds")
+            if isinstance(rounds, list):
+                for round_record in reversed(rounds):
+                    if not isinstance(round_record, Mapping):
+                        continue
+                    raw_id = round_record.get("session_id")
+                    if isinstance(raw_id, str) and raw_id.strip():
+                        session_id = raw_id.strip()
+                        break
+
+        if not session_id:
+            return None
+
+        for raw_created_at in (payload.get("created_at"), session_payload.get("created_at") if isinstance(session_payload, Mapping) else None):
+            init_time = cls._init_time_from_created_at(raw_created_at)
+            if init_time:
+                return cls.create(session_id=session_id, init_time=init_time)
+
+        return None
+
+    @classmethod
+    def load_from_conversation_log(cls, path: Path) -> Session | None:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, Mapping):
+            return None
+        return cls.from_conversation_payload(payload)

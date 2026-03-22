@@ -8,7 +8,8 @@ from typing import Callable
 from typing import Any
 from uuid import uuid4
 
-from sla.models.session import Session
+from sla.models.session import Session as ConversationSession
+from sla.services.session import Session
 
 
 def _default_write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
@@ -34,8 +35,7 @@ class SessionManager:
         self._write_conversation_log = write_conversation_log or _default_write_conversation_log
         self._conversation_payload: dict[str, Any] | None = None
         self._session_entries: list[dict[str, Any]] = []
-        self._session_init_time = self._now_path_timestamp()
-        self._path_session_id = self._session_id
+        self._path_session = Session.create(session_id=self._session_id)
 
     @property
     def conversation_log_path(self) -> Path | None:
@@ -55,33 +55,8 @@ class SessionManager:
     def _now_iso() -> str:
         return datetime.now(timezone.utc).isoformat()
 
-    @staticmethod
-    def _now_path_timestamp() -> str:
-        return datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M")
-
-    @staticmethod
-    def _normalize_session_init_time(value: Any) -> str | None:
-        if not isinstance(value, str):
-            return None
-        normalized = value.strip()
-        return normalized or None
-
-    @staticmethod
-    def _session_init_time_from_created_at(created_at: str | None) -> str | None:
-        if not isinstance(created_at, str) or not created_at.strip():
-            return None
-        try:
-            parsed = datetime.fromisoformat(created_at.strip())
-        except ValueError:
-            return None
-        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d-%H-%M")
-
     def _build_session_ref(self) -> dict[str, str]:
-        return {
-            "id": self._path_session_id,
-            "init_time": self._session_init_time,
-            "session_id": self._path_session_id,
-        }
+        return self._path_session.to_dict()
 
     def start_conversation(
         self,
@@ -95,15 +70,15 @@ class SessionManager:
         created_at: str | None = None,
     ) -> None:
         created_value = created_at or self._now_iso()
-        parsed_init_time = self._session_init_time_from_created_at(created_value)
-        if parsed_init_time:
-            self._session_init_time = parsed_init_time
         normalized_sla_session_id = self.normalize_session_id(sla_session_id)
         if normalized_sla_session_id:
-            self._path_session_id = normalized_sla_session_id
+            self._path_session = Session.create(
+                session_id=normalized_sla_session_id,
+                created_at=created_value,
+            )
 
         session_ref = self._build_session_ref()
-        session_payload = Session(
+        session_payload = ConversationSession(
             session_id=codex_session_id,
             user_id=None,
             entries=self._session_entries,
@@ -237,7 +212,7 @@ class SessionManager:
         if not isinstance(created_at, str) or not created_at.strip():
             created_at = self._now_iso()
             self._conversation_payload["created_at"] = created_at
-        session_payload = Session(
+        session_payload = ConversationSession(
             session_id=codex_session_id,
             user_id=None,
             entries=self._session_entries,
@@ -313,11 +288,11 @@ class SessionManager:
         session_init_time: str | None = None,
     ) -> Path:
         resolved_session_id = self.normalize_session_id(session_id)
-        resolved_session_init_time = self._normalize_session_init_time(session_init_time)
         if resolved_session_id:
-            self._path_session_id = resolved_session_id
-        if resolved_session_init_time:
-            self._session_init_time = resolved_session_init_time
+            self._path_session = Session.create(
+                session_id=resolved_session_id,
+                init_time=session_init_time or self._path_session.init_time,
+            )
 
         session_payload = self._build_session_ref() if resolved_session_id else None
         resolved_path = resolve_conversation_log_path(
@@ -372,7 +347,7 @@ class SessionManager:
 
     @property
     def session_init_time(self) -> str:
-        return self._session_init_time
+        return self._path_session.init_time
 
     @property
     def max_messages(self) -> int:
