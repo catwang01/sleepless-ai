@@ -1023,5 +1023,15 @@ def sla() -> int:
     return main()
 
 
+__all__ = [
+    "discover_session_id",
+    "discover_token_usage",
+    "main",
+    "merge_codex_worktree",
+    "run_codex_exec",
+    "sla",
+]
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
