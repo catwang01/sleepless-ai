@@ -31,9 +31,6 @@ class RunLoopDeps(BaseModel):
     judge_next_step: Any
     build_round_messages: Any
     prompt_next_task_after_done: Any
-    summarize_token_usage: Any
-    build_conversation_view: Any
-    render_web_conversation: Any
     resolve_conversation_log_path: Any
     write_conversation_log: Any
     serve_conversation_ui: Any
@@ -135,7 +132,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     if args.resume and not active_session_id:
         print(
             "Invalid --resume value. Provide a non-empty session id, or a conversation log with session.id "
-            "(or legacy rounds[].session_id)."
+            "."
         )
         return 2
 
@@ -220,7 +217,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             user_message = next_message_seed if next_message_seed is not None else deps.prompt_task()
             next_message_seed = None
             if user_message is None:
-                if not conversation_session.get_rounds():
+                if not conversation_session.has_rounds():
                     print("No message provided.")
                     return 2
                 final_status = "stopped_by_user"
@@ -305,31 +302,14 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         "judge_user_prompt": judge_user_prompt,
                         "messages": deps.build_round_messages(current_message, codex_result, decision),
                     }
-                    running_rounds = conversation_session.get_rounds() + [round_record]
-                    running_usage = deps.summarize_token_usage(running_rounds)
                     running_session_id = conversation_session.resolve_latest_session_id(active_session_id)
                     if round_session_id and not running_session_id:
                         running_session_id = round_session_id
-                    running_presentation = deps.render_web_conversation(
-                        deps.build_conversation_view(
-                            created_at=created_at,
-                            repo_path=str(repo_path),
-                            goal=goal,
-                            status="running",
-                            codex_session_id=running_session_id,
-                            sla_session_id=sla_session_id,
-                            max_rounds=args.max_rounds,
-                            codex_token_usage_total=running_usage,
-                            rounds=running_rounds,
-                        )
-                    )
                     conversation_session.record_round(
                         round_record,
                         goal=goal,
                         status="running",
                         codex_session_id=running_session_id,
-                        codex_token_usage_total=running_usage,
-                        presentation=running_presentation,
                     )
                     resolved_running_path = conversation_session.sync_conversation_log_path(
                         path_text=args.conversation_log,
@@ -389,27 +369,12 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     finally:
         deps.clear_prompt_statusline()
 
-    rounds = conversation_session.get_rounds()
-    token_usage_total = deps.summarize_token_usage(rounds)
     latest_session_id = conversation_session.resolve_latest_session_id(active_session_id)
-    presentation_view = deps.build_conversation_view(
-        created_at=created_at,
-        repo_path=str(repo_path),
-        goal=goal,
-        status=final_status,
-        codex_session_id=latest_session_id,
-        sla_session_id=sla_session_id,
-        max_rounds=args.max_rounds,
-        codex_token_usage_total=token_usage_total,
-        rounds=rounds,
-    )
 
     conversation_session.update_conversation(
         goal=goal,
         status=final_status,
         codex_session_id=latest_session_id,
-        codex_token_usage_total=token_usage_total,
-        presentation=deps.render_web_conversation(presentation_view),
     )
     resolved_final_path = conversation_session.sync_conversation_log_path(
         path_text=args.conversation_log,

@@ -60,12 +60,43 @@ function filterRoundMessagesByLoop(item, loopMode) {
   return messages;
 }
 
+function roundsFromSessionEntries(entries) {
+  if (!Array.isArray(entries)) return [];
+  const rounds = [];
+  let fallbackRound = 1;
+  for (const entry of entries) {
+    if (!entry || entry.role !== 'subagent') continue;
+    const state = entry.system_state;
+    if (!state || state.phase !== 'subagent_message') continue;
+    const round = Number.isInteger(state.round) ? state.round : fallbackRound;
+    const nested = Array.isArray(entry.nested_dialogues) ? entry.nested_dialogues : [];
+    const messages = nested
+      .filter((msg) => msg && typeof msg.role === 'string' && typeof msg.content === 'string')
+      .map((msg) => ({
+        role: msg.role,
+        content: msg.content,
+        ...(typeof msg.timestamp === 'string' && msg.timestamp.trim() ? { timestamp: msg.timestamp } : {}),
+      }));
+    rounds.push({
+      round,
+      codex_returncode: Number.isInteger(state.codex_returncode) ? state.codex_returncode : null,
+      messages,
+      task: messages[0]?.content || '',
+      judge_decision: {},
+      judge_user_prompt: '',
+      codex_final_message: entry.content || '',
+      codex_stderr_tail: typeof state.stderr_tail === 'string' ? state.stderr_tail : '',
+    });
+    fallbackRound = round + 1;
+  }
+  return rounds;
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loopMode, setLoopMode] = useState('mainagent');
-  const presentation = useMemo(() => data?.presentation ?? null, [data]);
-  const rounds = useMemo(() => presentation?.rounds ?? data?.rounds ?? [], [data, presentation]);
+  const rounds = useMemo(() => roundsFromSessionEntries(data?.session?.entries ?? []), [data]);
 
   useEffect(() => {
     let canceled = false;
@@ -107,12 +138,12 @@ function App() {
   }, []);
 
   const loopLabel = loopMode === 'subagent' ? 'subagent loop' : 'mainagent loop';
-  const repoPath = presentation?.repo_path ?? data?.repo_path ?? '-';
-  const createdAt = presentation?.created_at ?? data?.created_at;
-  const goal = presentation?.goal ?? data?.goal ?? '-';
-  const statusText = error ? error : presentation?.status ?? data?.status ?? '-';
-  const codexSessionId = presentation?.codex_session_id ?? data?.codex_session_id ?? data?.session?.id ?? '-';
-  const slaSessionId = presentation?.sla_session_id ?? data?.sla_session_id ?? '-';
+  const repoPath = data?.repo_path ?? '-';
+  const createdAt = data?.created_at;
+  const goal = data?.goal ?? '-';
+  const statusText = error ? error : data?.status ?? '-';
+  const codexSessionId = data?.codex_session_id ?? data?.session?.session_id ?? data?.session?.id ?? '-';
+  const slaSessionId = data?.sla_session_id ?? '-';
 
   return (
     <div className="min-h-dvh bg-shell-bg text-slate-900">

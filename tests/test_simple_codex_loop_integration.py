@@ -28,7 +28,7 @@ def test_conversation_ui_serves_api_and_static_assets(tmp_path: Path) -> None:
             {
                 "goal": "ship feature",
                 "status": "done",
-                "rounds": [{"round": 1, "task": "do work", "codex_returncode": 0}],
+                "session": {"session_id": "sess_ui_001", "entries": []},
             }
         ),
         encoding="utf-8",
@@ -77,18 +77,26 @@ def test_conversation_ui_serves_api_and_static_assets(tmp_path: Path) -> None:
 
 def test_resolve_conversation_log_path_supports_session_placeholder() -> None:
     module = _load_module()
-    rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
+    rounds: list[dict[str, object]] = []
 
-    path = module.resolve_conversation_log_path(".sla/sessions/{session_id}.json", rounds)
+    path = module.resolve_conversation_log_path(
+        ".sla/sessions/{session_id}.json",
+        rounds,
+        session={"session_id": "123e4567-e89b-12d3-a456-426614174000"},
+    )
 
     assert path.name == "123e4567-e89b-12d3-a456-426614174000.json"
 
 
 def test_resolve_conversation_log_path_rewrites_legacy_default_name() -> None:
     module = _load_module()
-    rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
+    rounds: list[dict[str, object]] = []
 
-    path = module.resolve_conversation_log_path(".sla/sessions/conversation.json", rounds)
+    path = module.resolve_conversation_log_path(
+        ".sla/sessions/conversation.json",
+        rounds,
+        session={"session_id": "123e4567-e89b-12d3-a456-426614174000"},
+    )
 
     assert re.fullmatch(
         r"\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-123e4567-e89b-12d3-a456-426614174000\.json",
@@ -98,7 +106,7 @@ def test_resolve_conversation_log_path_rewrites_legacy_default_name() -> None:
 
 def test_resolve_conversation_log_path_keeps_custom_name_without_placeholder() -> None:
     module = _load_module()
-    rounds = [{"session_id": "123e4567-e89b-12d3-a456-426614174000"}]
+    rounds: list[dict[str, object]] = []
 
     path = module.resolve_conversation_log_path(".sla/sessions/custom-log.json", rounds)
 
@@ -107,7 +115,7 @@ def test_resolve_conversation_log_path_keeps_custom_name_without_placeholder() -
 
 def test_resolve_conversation_log_path_rewrites_legacy_default_name_without_session() -> None:
     module = _load_module()
-    rounds = [{"session_id": None}, {"session_id_missing": True}]
+    rounds: list[dict[str, object]] = []
 
     with pytest.raises(ValueError, match="Session id is required"):
         module.resolve_conversation_log_path(".sla/sessions/conversation.json", rounds)
@@ -171,11 +179,7 @@ def test_resolve_resume_session_id_from_conversation_log(tmp_path: Path) -> None
     conversation_path.write_text(
         json.dumps(
             {
-                "rounds": [
-                    {"session_id": ""},
-                    {"session_id": None},
-                    {"session_id": "sess_latest_789"},
-                ]
+                "session": {"session_id": "sess_latest_789"}
             }
         ),
         encoding="utf-8",
@@ -193,9 +197,6 @@ def test_resolve_resume_session_id_from_top_level_session_in_conversation_log(tm
         json.dumps(
             {
                 "session": {"id": "sess_top_level_888"},
-                "rounds": [
-                    {"session_id": "sess_round_fallback_111"},
-                ],
             }
         ),
         encoding="utf-8",
@@ -213,9 +214,6 @@ def test_resolve_resume_session_id_from_top_level_session_id_in_conversation_log
         json.dumps(
             {
                 "session": {"session_id": "sess_top_level_new_888"},
-                "rounds": [
-                    {"session_id": "sess_round_fallback_111"},
-                ],
             }
         ),
         encoding="utf-8",
@@ -233,7 +231,6 @@ def test_resolve_resume_session_id_returns_none_for_invalid_conversation_log(tmp
         json.dumps(
             {
                 "session": {"id": " "},
-                "rounds": [{"session_id": ""}, {"session_id": None}],
             }
         ),
         encoding="utf-8",

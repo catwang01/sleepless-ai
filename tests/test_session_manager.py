@@ -50,20 +50,17 @@ def test_session_manager_auto_flushes_conversation_updates(tmp_path: Path) -> No
         goal="goal",
         status="running",
         codex_session_id="sess_001",
-        codex_token_usage_total={"total_tokens": 10},
-        presentation={"rounds": [{"round": 1}]},
     )
     manager.update_conversation(
         goal="goal",
         status="done",
         codex_session_id="sess_001",
-        codex_token_usage_total={"total_tokens": 10},
-        presentation={"rounds": [{"round": 1}]},
     )
 
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["status"] == "done"
     assert payload["codex_session_id"] == "sess_001"
-    assert payload["rounds"][0]["message"] == "task-1"
+    assert "rounds" not in payload
+    assert "presentation" not in payload
     assert payload["session"]["entries"][0]["content"] == "task-1"
     assert payload["session"]["entries"][2]["content"] == "done"
