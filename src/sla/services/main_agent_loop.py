@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from pydantic import BaseModel, ConfigDict
+
 from .openai_json_chat import chat_with_json_extraction
 from .session_manager import SessionManager
 
@@ -42,6 +44,75 @@ Requirements:
 - if details are missing, include explicit assumptions to proceed;
 - output plain text only, no markdown fences.
 """
+
+
+class RuntimeConfig(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    config_path: str
+    repo_path: Path
+    codex_bin: str
+    codex_model: str | None
+    skip_git_repo_check: bool
+    full_auto: bool
+    use_git_worktree: bool
+    proxy_env: dict[str, str]
+    clear_proxy_env: bool
+    manager_model: str
+    judge_model: str
+    commit_message_model: str | None
+    base_url: str | None
+    api_key: str | None
+    max_rounds: int
+    codex_timeout_seconds: int
+    conversation_log: str
+    resume: str | None
+    task: str | None
+    serve_ui: bool
+    ui_host: str
+    ui_port: int
+    ui_dist_dir: Path | None
+
+    @classmethod
+    def from_config_and_args(
+        cls,
+        *,
+        config: Any,
+        args: Any,
+        resolve_commit_message_model: Any,
+    ) -> RuntimeConfig:
+        manager_models = [m for m in (config.manager.models or []) if m]
+        manager_model = (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
+        judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
+        manager_cfg = config.manager
+        base_url = args.base_url if args.base_url is not None else manager_cfg.base_url
+        api_key = args.api_key if args.api_key is not None else manager_cfg.api_key
+        proxy_env, clear_proxy_env = config.workers.proxy.to_env()
+        return cls(
+            config_path=args.config,
+            repo_path=Path(args.repo_path or config.workers.repo_path).resolve(),
+            codex_bin=args.codex_bin or config.workers.codex_bin,
+            codex_model=args.codex_model if args.codex_model is not None else config.workers.model,
+            skip_git_repo_check=config.workers.skip_git_repo_check,
+            full_auto=config.workers.full_auto,
+            use_git_worktree=getattr(config.workers, "use_git_worktree", True),
+            proxy_env=proxy_env,
+            clear_proxy_env=clear_proxy_env,
+            manager_model=manager_model,
+            judge_model=judge_model,
+            commit_message_model=resolve_commit_message_model(config.manager.model, manager_models),
+            base_url=base_url,
+            api_key=api_key,
+            max_rounds=args.max_rounds,
+            codex_timeout_seconds=args.codex_timeout_seconds,
+            conversation_log=args.conversation_log,
+            resume=args.resume,
+            task=args.task,
+            serve_ui=bool(args.serve_ui),
+            ui_host=args.ui_host,
+            ui_port=int(args.ui_port),
+            ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
+        )
 
 
 def judge_next_step(
@@ -218,6 +289,7 @@ class MainAgentLoop:
         judge_model: str | None = None,
         judge_next_step: Any | None = None,
         judge_session_manager: SessionManager | None = None,
+        runtime_config: RuntimeConfig | None = None,
         session_limit: int = 8,
         codex_session_limit: int = 8,
         logger: logging.Logger | None = None,
@@ -232,6 +304,7 @@ class MainAgentLoop:
         self.judge_model = judge_model or manager_model
         self._judge_next_step = judge_next_step
         self.judge_session_manager = judge_session_manager or SessionManager(max_messages=40)
+        self.runtime_config = runtime_config
         self.session_limit = session_limit
         self.codex_session_limit = codex_session_limit
         self.logger = logger or logging.getLogger(__name__)
@@ -360,7 +433,6 @@ class AgentLoopRunner:
         self,
         *,
         main_agent_loop: MainAgentLoop,
-        runtime_config: Any,
         queues: Any,
         request_input: Any,
         emit_event: Any,
@@ -377,7 +449,6 @@ class AgentLoopRunner:
         task_cancelled_history_entry: str,
     ) -> None:
         self.main_agent_loop = main_agent_loop
-        self.runtime_config = runtime_config
         self.queues = queues
         self.request_input = request_input
         self.emit_event = emit_event
@@ -414,7 +485,9 @@ class AgentLoopRunner:
         initial_message_seed: str | None,
         active_session_id: str | None,
     ) -> dict[str, Any]:
-        runtime = self.runtime_config
+        runtime = self.main_agent_loop.runtime_config
+        if runtime is None:
+            raise ValueError("MainAgentLoop.runtime_config is required for AgentLoopRunner")
         repo_path = Path(runtime.repo_path)
         codex_bin = runtime.codex_bin
         codex_model = runtime.codex_model

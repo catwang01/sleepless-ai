@@ -1,7 +1,7 @@
 from .codex_service import CodexService
 from .git_service import GitService
 from .agent_render_queue import AgentRenderQueues
-from .main_agent_loop import AgentLoopRunner, MainAgentLoop
+from .main_agent_loop import AgentLoopRunner, MainAgentLoop, RuntimeConfig
 from .model_history import ModelHistoryManager
 from .session import Session
 from .session_manager import SessionManager
@@ -16,6 +16,7 @@ __all__ = [
     "AgentRenderQueues",
     "AgentLoopRunner",
     "MainAgentLoop",
+    "RuntimeConfig",
     "ModelHistoryManager",
     "Session",
     "SessionManager",
