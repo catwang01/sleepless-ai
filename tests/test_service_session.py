@@ -59,3 +59,31 @@ def test_session_load_from_conversation_log(tmp_path: Path) -> None:
     session = Session.load_from_conversation_log(path)
 
     assert session == Session.create(session_id="sess_001", init_time="2026-03-22-12-30")
+
+
+def test_session_load_session_id_from_conversation_log_legacy_rounds(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    path.write_text(
+        json.dumps(
+            {
+                "rounds": [
+                    {"session_id": ""},
+                    {"session_id": "sess_legacy_002"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    session_id = Session.load_session_id_from_conversation_log(path)
+
+    assert session_id == "sess_legacy_002"
+
+
+def test_session_from_rounds_builds_session_with_provided_init_time() -> None:
+    session = Session.from_rounds(
+        [{"session_id": "sess_round_001"}],
+        init_time="2026-03-22-13-00",
+    )
+
+    assert session == Session.create(session_id="sess_round_001", init_time="2026-03-22-13-00")

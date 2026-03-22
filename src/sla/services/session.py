@@ -2,20 +2,23 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from typing import Mapping
+from typing import Sequence
+
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
 INIT_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$")
 INIT_TIME_FORMAT = "%Y-%m-%d-%H-%M"
 
 
-@dataclass(frozen=True, slots=True)
-class Session:
-    session_id: str
+class Session(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore", populate_by_name=True)
+
+    session_id: str = Field(validation_alias=AliasChoices("session_id", "id"))
     init_time: str
 
     @staticmethod
@@ -32,6 +35,16 @@ class Session:
         if not INIT_TIME_RE.fullmatch(normalized):
             raise ValueError("Invalid session init_time format, expected YYYY-MM-DD-HH-MM")
         return normalized
+
+    @field_validator("session_id", mode="before")
+    @classmethod
+    def _validate_session_id(cls, value: Any) -> str:
+        return cls._normalize_session_id(value)
+
+    @field_validator("init_time", mode="before")
+    @classmethod
+    def _validate_init_time(cls, value: Any) -> str:
+        return cls._normalize_init_time(value)
 
     @staticmethod
     def _init_time_from_created_at(created_at: Any) -> str | None:
@@ -60,7 +73,7 @@ class Session:
             if not normalized_init_time:
                 current = now.astimezone(timezone.utc) if isinstance(now, datetime) else datetime.now(timezone.utc)
                 normalized_init_time = current.strftime(INIT_TIME_FORMAT)
-        return cls(session_id=normalized_session_id, init_time=normalized_init_time)
+        return cls.model_validate({"session_id": normalized_session_id, "init_time": normalized_init_time})
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> Session:
@@ -79,8 +92,33 @@ class Session:
             return None
         try:
             return cls.from_dict(payload)
-        except ValueError:
+        except (ValueError, ValidationError):
             return None
+
+    @classmethod
+    def session_id_from_rounds(cls, rounds: Sequence[Any] | None) -> str | None:
+        if not isinstance(rounds, Sequence):
+            return None
+        for round_record in rounds:
+            if not isinstance(round_record, Mapping):
+                continue
+            raw = round_record.get("session_id")
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+        return None
+
+    @classmethod
+    def from_rounds(
+        cls,
+        rounds: Sequence[Any] | None,
+        *,
+        init_time: str | None = None,
+        now: datetime | None = None,
+    ) -> Session | None:
+        session_id = cls.session_id_from_rounds(rounds)
+        if not session_id:
+            return None
+        return cls.create(session_id=session_id, init_time=init_time, now=now)
 
     def to_dict(self) -> dict[str, str]:
         return {
@@ -103,6 +141,10 @@ class Session:
     def resolve_path(self, *, storage_dir: Path, suffix: str = ".dat") -> Path:
         normalized_suffix = suffix if suffix.startswith(".") else f".{suffix}"
         return (storage_dir / f"{self.session_id}_{self.init_time}{normalized_suffix}").resolve()
+
+    def resolve_log_filename(self, *, suffix: str = ".json") -> str:
+        normalized_suffix = suffix if suffix.startswith(".") else f".{suffix}"
+        return f"{self.init_time}-{self.session_id}{normalized_suffix}"
 
     @classmethod
     def from_conversation_payload(cls, payload: Mapping[str, Any]) -> Session | None:
@@ -162,3 +204,30 @@ class Session:
         if not isinstance(payload, Mapping):
             return None
         return cls.from_conversation_payload(payload)
+
+    @classmethod
+    def load_session_id_from_conversation_log(cls, path: Path) -> str | None:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, Mapping):
+            return None
+
+        session_payload = payload.get("session")
+        if isinstance(session_payload, Mapping):
+            raw = session_payload.get("session_id")
+            if not isinstance(raw, str) or not raw.strip():
+                raw = session_payload.get("id")
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+
+        rounds = payload.get("rounds")
+        if isinstance(rounds, list):
+            for round_record in reversed(rounds):
+                if not isinstance(round_record, Mapping):
+                    continue
+                raw = round_record.get("session_id")
+                if isinstance(raw, str) and raw.strip():
+                    return raw.strip()
+        return None

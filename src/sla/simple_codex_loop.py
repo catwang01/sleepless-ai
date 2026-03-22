@@ -735,7 +735,7 @@ def summarize_token_usage(rounds: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _resolve_session_id_from_rounds(rounds: list[dict[str, Any]]) -> str | None:
-    return next((r["session_id"] for r in rounds if isinstance(r.get("session_id"), str) and r["session_id"]), None)
+    return Session.session_id_from_rounds(rounds)
 
 
 def resolve_conversation_log_path(
@@ -744,9 +744,12 @@ def resolve_conversation_log_path(
     session: dict[str, Any] | None = None,
 ) -> Path:
     resolved_session = Session.try_from_dict(session) if isinstance(session, dict) else None
+    if resolved_session is None:
+        fallback_session = Session.from_rounds(rounds)
+        if fallback_session is not None:
+            resolved_session = fallback_session
+
     session_id = resolved_session.session_id if resolved_session else None
-    if not session_id:
-        session_id = _resolve_session_id_from_rounds(rounds)
     timestamp = resolved_session.init_time if resolved_session else datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M")
     path = Path(path_text)
     requires_session_id = "{session_id}" in path_text or not path.suffix or path.name == "conversation.json"
@@ -754,7 +757,7 @@ def resolve_conversation_log_path(
     if requires_session_id and not session_id:
         raise ValueError("Session id is required to resolve conversation log path")
 
-    filename = f"{timestamp}-{session_id}.json"
+    filename = resolved_session.resolve_log_filename(suffix=".json") if resolved_session else f"{timestamp}-{session_id}.json"
 
     if "{session_id}" in path_text or "{timestamp}" in path_text or "{init_time}" in path_text:
         return Path(
@@ -780,30 +783,7 @@ def read_latest_session_ref_from_conversation_log(path: Path) -> dict[str, str] 
 
 
 def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-
-    session_payload = payload.get("session")
-    if isinstance(session_payload, dict):
-        session_id = session_payload.get("session_id")
-        if not isinstance(session_id, str) or not session_id.strip():
-            session_id = session_payload.get("id")
-        if isinstance(session_id, str) and session_id.strip():
-            return session_id.strip()
-
-    rounds = payload.get("rounds")
-    if not isinstance(rounds, list):
-        return None
-
-    for round_record in reversed(rounds):
-        if not isinstance(round_record, dict):
-            continue
-        session_id = round_record.get("session_id")
-        if isinstance(session_id, str) and session_id.strip():
-            return session_id.strip()
-    return None
+    return Session.load_session_id_from_conversation_log(path)
 
 
 def resolve_session_data_path(*, storage_dir: Path, session_id: str, init_time: str, suffix: str = ".dat") -> Path:
