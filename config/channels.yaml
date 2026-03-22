@@ -1,0 +1,28 @@
+{
+  "channels": [
+    {
+      "type": "feishu",
+      "name": "feishu_webhook",
+      "enabled": false,
+      "mode": "webhook",
+      "webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/replace-me",
+      "timeout": 10.0,
+      "max_retries": 3,
+      "retry_backoff": 0.5
+    },
+    {
+      "type": "feishu",
+      "name": "feishu_app",
+      "enabled": false,
+      "mode": "app",
+      "app_id": "cli_xxx",
+      "app_secret": "xxx",
+      "default_receive_id": "ou_xxx",
+      "receive_id_type": "open_id",
+      "timeout": 10.0,
+      "max_retries": 3,
+      "retry_backoff": 0.5
+    }
+  ]
+}
+
