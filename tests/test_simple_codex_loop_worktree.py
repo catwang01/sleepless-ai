@@ -482,33 +482,6 @@ def test_list_conflicted_files_parses_git_output(monkeypatch, tmp_path: Path) ->
     assert files == ["a.py", "b.py"]
 
 
-def test_resolve_conflicted_files_checks_out_and_adds_all_files(monkeypatch, tmp_path: Path) -> None:
-    module = _load_module()
-    calls: list[list[str]] = []
-
-    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
-        _ = cwd, check, capture_output, text, timeout, env
-        calls.append(list(cmd))
-        if cmd[:2] == ["git", "checkout"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        if cmd[:2] == ["git", "add"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        raise AssertionError(f"unexpected command: {cmd}")
-
-    monkeypatch.setattr(module.subprocess, "run", fake_run)
-
-    ok, err = module._resolve_conflicted_files(tmp_path, ["a.py", "b.py"], side="ours")
-
-    assert ok is True
-    assert err == ""
-    assert calls == [
-        ["git", "checkout", "--ours", "--", "a.py"],
-        ["git", "add", "--", "a.py"],
-        ["git", "checkout", "--ours", "--", "b.py"],
-        ["git", "add", "--", "b.py"],
-    ]
-
-
 def test_auto_resolve_prefers_theirs_when_ours_matches_base(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     calls: list[list[str]] = []

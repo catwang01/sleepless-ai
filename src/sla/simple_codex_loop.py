@@ -242,17 +242,6 @@ def _list_conflicted_files(repo_path: Path) -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-def _resolve_conflicted_files(repo_path: Path, files: list[str], *, side: str) -> tuple[bool, str]:
-    for path in files:
-        checkout = _git_cmd(["checkout", f"--{side}", "--", path], cwd=repo_path)
-        if checkout.returncode != 0:
-            return False, f"git checkout --{side} failed for {path}: {checkout.stderr.strip()}"
-        add = _git_cmd(["add", "--", path], cwd=repo_path)
-        if add.returncode != 0:
-            return False, f"git add failed for {path}: {add.stderr.strip()}"
-    return True, ""
-
-
 def _read_stage_file_content(repo_path: Path, path: str, *, stage: int) -> str | None:
     show_result = _git_cmd(["show", f":{stage}:{path}"], cwd=repo_path)
     if show_result.returncode != 0:
