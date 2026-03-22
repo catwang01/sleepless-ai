@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 from typing import Callable
+
+import json5
 
 from channels.base import Channel
 from channels.feishu import FeishuChannel
@@ -70,11 +71,38 @@ class MainAgent:
     @classmethod
     def from_config_file(cls, config_path: str | Path) -> MainAgent:
         path = Path(config_path)
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json5.loads(path.read_text(encoding="utf-8"))
         channels_payload = payload.get("channels", [])
+        normalized_items: list[dict[str, Any]] = []
+
+        if isinstance(channels_payload, dict):
+            for channel_type, cfg in channels_payload.items():
+                if not isinstance(cfg, dict):
+                    continue
+                if channel_type != "feishu":
+                    raise ValueError(f"unsupported channel type in config: {channel_type}")
+
+                bot_cfg = cfg.get("bot", {}) if isinstance(cfg.get("bot"), dict) else {}
+                webhook_cfg = cfg.get("webhook", {}) if isinstance(cfg.get("webhook"), dict) else {}
+                normalized_items.append(
+                    {
+                        "type": "feishu",
+                        "name": "feishu",
+                        "enabled": cfg.get("enabled", True),
+                        "mode": "app" if bot_cfg.get("app_id") and bot_cfg.get("app_secret") else "webhook",
+                        "app_id": bot_cfg.get("app_id"),
+                        "app_secret": bot_cfg.get("app_secret"),
+                        "webhook_url": webhook_cfg.get("url"),
+                        "metadata": {"verification_token": bot_cfg.get("verification_token")},
+                    }
+                )
+        elif isinstance(channels_payload, list):
+            normalized_items = [item for item in channels_payload if isinstance(item, dict)]
+        else:
+            raise ValueError("channels must be either an object or an array")
 
         channels: dict[str, Channel] = {}
-        for item in channels_payload:
+        for item in normalized_items:
             if not item.get("enabled", True):
                 continue
             kind = item.get("type")

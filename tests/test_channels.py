@@ -149,3 +149,30 @@ def test_main_agent_loads_from_config_file(tmp_path: Path) -> None:
 
     assert "my_feishu" in agent.channels
     assert isinstance(agent.channels["my_feishu"], FeishuChannel)
+
+
+def test_main_agent_loads_from_json5_object_channels_config(tmp_path: Path) -> None:
+    config_text = """
+    {
+      channels: {
+        feishu: {
+          enabled: true,
+          bot: {
+            app_id: 'cli_xxx',
+            app_secret: 'sec_xxx',
+            verification_token: 'token_xxx',
+          },
+          webhook: {
+            url: 'https://example.com/hook',
+          },
+        },
+      },
+    }
+    """
+    path = tmp_path / "config.json"
+    path.write_text(config_text, encoding="utf-8")
+
+    agent = MainAgent.from_config_file(path)
+
+    assert "feishu" in agent.channels
+    assert isinstance(agent.channels["feishu"], FeishuChannel)
