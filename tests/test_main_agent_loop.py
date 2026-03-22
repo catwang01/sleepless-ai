@@ -103,3 +103,59 @@ def test_main_agent_loop_evaluate_next_step_uses_internal_judge() -> None:
     assert captured["judge_model"] == "judge-model"
     assert captured["goal"] == "goal"
     assert isinstance(captured["session_manager"], SessionManager)
+
+
+def test_main_agent_loop_explain_user_message_extracts_to_sub_agent_json(monkeypatch) -> None:
+    def _fake_chat_with_json_extraction(**kwargs):  # noqa: ANN003
+        del kwargs
+        return {
+            "response": SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"to_user": "", "to_sub_agent": "Implement endpoint and add tests"}'
+                        )
+                    )
+                ]
+            )
+        }
+
+    monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
+
+    loop = MainAgentLoop(
+        client=object(),
+        manager_model="gpt-5.4-mini",
+        system_prompt="system prompt",
+    )
+
+    result = loop.explain_user_message(user_message="raw task", goal="goal")
+
+    assert result == "Implement endpoint and add tests"
+
+
+def test_main_agent_loop_explain_user_message_extracts_to_user_json(monkeypatch) -> None:
+    def _fake_chat_with_json_extraction(**kwargs):  # noqa: ANN003
+        del kwargs
+        return {
+            "response": SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"to_user": "Please clarify the target branch", "to_sub_agent": ""}'
+                        )
+                    )
+                ]
+            )
+        }
+
+    monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
+
+    loop = MainAgentLoop(
+        client=object(),
+        manager_model="gpt-5.4-mini",
+        system_prompt="system prompt",
+    )
+
+    result = loop.explain_user_message(user_message="raw task", goal="goal")
+
+    assert result == "Please clarify the target branch"

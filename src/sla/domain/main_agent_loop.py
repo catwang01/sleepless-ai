@@ -15,6 +15,47 @@ from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.utils.chat_result import extract_visible_text
 
 
+def _parse_json_object_from_text(text: str) -> dict[str, Any] | None:
+    raw = (text or "").strip()
+    if not raw:
+        return None
+
+    try:
+        payload = json.loads(raw)
+        if isinstance(payload, dict):
+            return payload
+    except json.JSONDecodeError:
+        pass
+
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return None
+    try:
+        payload = json.loads(raw[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _extract_main_agent_instruction(text: str, fallback: str) -> str:
+    payload = _parse_json_object_from_text(text)
+    if isinstance(payload, dict):
+        to_user = payload.get("to_user")
+        to_sub_agent = payload.get("to_sub_agent")
+        user_text = to_user.strip() if isinstance(to_user, str) else ""
+        sub_agent_text = to_sub_agent.strip() if isinstance(to_sub_agent, str) else ""
+        if user_text and not sub_agent_text:
+            return user_text
+        if sub_agent_text and not user_text:
+            return sub_agent_text
+
+    stripped = (text or "").strip()
+    if stripped:
+        return stripped
+    return fallback
+
+
 def judge_next_step(
     client: Any,
     judge_model: str,
@@ -114,10 +155,11 @@ def main_agent_prepare_task(
             client=client,
             model=manager_model,
             messages=messages,
+            response_format={"type": "json_object"},
             temperature=0,
         )
-        rewritten = extract_visible_text(chat_result).strip()
-        result = rewritten or user_task
+        rewritten = extract_visible_text(chat_result)
+        result = _extract_main_agent_instruction(rewritten, user_task)
         if session_manager is not None:
             session_manager.add_messages(
                 [
@@ -195,10 +237,11 @@ class MainAgentLoop:
                 client=self.client,
                 model=self.manager_model,
                 messages=messages,
+                response_format={"type": "json_object"},
                 temperature=0,
             )
-            rewritten = extract_visible_text(chat_result).strip()
-            result = rewritten or user_message
+            rewritten = extract_visible_text(chat_result)
+            result = _extract_main_agent_instruction(rewritten, user_message)
             self.user_session_manager.add_messages(
                 [
                     {"role": "user", "content": user_content},

@@ -1064,7 +1064,13 @@ def test_main_agent_prepare_task_uses_model_history() -> None:
                 def create(**kwargs):
                     captured.update(kwargs)
                     return SimpleNamespace(
-                        choices=[SimpleNamespace(message=SimpleNamespace(content="rewritten task"))]
+                        choices=[
+                            SimpleNamespace(
+                                message=SimpleNamespace(
+                                    content='{"to_user": "", "to_sub_agent": "rewritten task"}'
+                                )
+                            )
+                        ]
                     )
 
             completions = _Completions()
@@ -1084,6 +1090,7 @@ def test_main_agent_prepare_task_uses_model_history() -> None:
     sent_messages = captured["messages"]
     assert isinstance(sent_messages, list)
     assert sent_messages[0]["role"] == "system"
+    assert captured["response_format"] == {"type": "json_object"}
     assert sent_messages[1:] == [
         {"role": "user", "content": "older-user"},
         {"role": "assistant", "content": "older-assistant"},
