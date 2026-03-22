@@ -8,8 +8,18 @@ from pydantic import BaseModel
 from pydantic import Field
 
 from channels.base import Channel
-from channels.base import ChannelMessage
-from feishu_bot.bot import FeishuBot
+from channels.feishu.bot import FeishuBot
+from channels.feishu.bot import FeishuBotError
+from channels.feishu.client import FeishuClient
+from channels.feishu.client import FeishuClientError
+from channels.feishu.models import AppCardContent
+from channels.feishu.models import AppMessage
+from channels.feishu.models import AppPostContent
+from channels.feishu.models import AppTextContent
+from channels.feishu.models import TokenResponse
+from channels.feishu.models import WebhookTextContent
+from channels.feishu.models import WebhookTextMessage
+from channels.message import ChannelMessage
 
 
 class FeishuChannelConfig(BaseModel):
@@ -36,9 +46,11 @@ class FeishuChannel(Channel):
             webhook_url=config.webhook_url,
             app_id=config.app_id,
             app_secret=config.app_secret,
-            timeout=config.timeout,
-            max_retries=config.max_retries,
-            retry_backoff=config.retry_backoff,
+            client=FeishuClient(
+                timeout=config.timeout,
+                max_retries=config.max_retries,
+                retry_backoff=config.retry_backoff,
+            ),
         )
 
     @property
@@ -142,4 +154,21 @@ class FeishuChannel(Channel):
         if message_type == "text" and isinstance(parsed, dict) and "text" in parsed:
             return parsed["text"]
         return parsed
+
+
+__all__ = [
+    "AppCardContent",
+    "AppMessage",
+    "AppPostContent",
+    "AppTextContent",
+    "FeishuBot",
+    "FeishuBotError",
+    "FeishuChannel",
+    "FeishuChannelConfig",
+    "FeishuClient",
+    "FeishuClientError",
+    "TokenResponse",
+    "WebhookTextContent",
+    "WebhookTextMessage",
+]
 

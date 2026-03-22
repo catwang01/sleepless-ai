@@ -8,9 +8,9 @@ import pytest
 
 from agent.main_agent import MainAgent
 from channels.base import Channel
-from channels.base import ChannelMessage
 from channels.feishu import FeishuChannel
 from channels.feishu import FeishuChannelConfig
+from channels.message import ChannelMessage
 
 
 class DummyChannel(Channel):
@@ -149,4 +149,3 @@ def test_main_agent_loads_from_config_file(tmp_path: Path) -> None:
 
     assert "my_feishu" in agent.channels
     assert isinstance(agent.channels["my_feishu"], FeishuChannel)
-

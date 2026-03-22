@@ -6,9 +6,9 @@ from typing import Any
 from typing import Callable
 
 from channels.base import Channel
-from channels.base import ChannelMessage
 from channels.feishu import FeishuChannel
 from channels.feishu import FeishuChannelConfig
+from channels.message import ChannelMessage
 
 
 class MainAgent:
@@ -86,4 +86,3 @@ class MainAgent:
             raise ValueError(f"unsupported channel type in config: {kind}")
 
         return cls(channels=channels)
-
