@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,18 @@ def _render_statusline(
     )
 
 
+def _print_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> None:
+    quoted_config = shlex.quote(config_path)
+    quoted_log_path = shlex.quote(str(conversation_log_path))
+    print("Resume commands:")
+    if session_id:
+        quoted_session_id = shlex.quote(session_id)
+        print(f"  sla resume --config {quoted_config} {quoted_session_id} --task \"<your task>\"")
+    else:
+        print("  session id unavailable in this run (cannot resume by session id)")
+    print(f"  sla resume --config {quoted_config} {quoted_log_path} --task \"<your task>\"")
+
+
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
 
@@ -152,7 +165,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     conversation_log_path = conversation_session.sync_conversation_log_path(
         path_text=args.conversation_log,
         resolve_conversation_log_path=deps.resolve_conversation_log_path,
-        session_id=active_session_id,
+        session_id=sla_session_id,
     )
     conversation_session.flush()
     session_round_count = 0
@@ -330,7 +343,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     resolved_running_path = conversation_session.sync_conversation_log_path(
                         path_text=args.conversation_log,
                         resolve_conversation_log_path=deps.resolve_conversation_log_path,
-                        session_id=running_session_id,
+                        session_id=sla_session_id,
                     )
                     if resolved_running_path != conversation_log_path:
                         conversation_log_path = resolved_running_path
@@ -407,7 +420,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     resolved_final_path = conversation_session.sync_conversation_log_path(
         path_text=args.conversation_log,
         resolve_conversation_log_path=deps.resolve_conversation_log_path,
-        session_id=latest_session_id,
+        session_id=sla_session_id,
     )
     if resolved_final_path != conversation_log_path:
         conversation_log_path = resolved_final_path
@@ -415,6 +428,11 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     conversation_payload = conversation_session.get_conversation_payload()
     print(f"Conversation log written to: {conversation_log_path}")
     print(f"Conversation JSON endpoint (when UI is running): /api/conversation")
+    _print_resume_hints(
+        config_path=args.config,
+        session_id=latest_session_id,
+        conversation_log_path=conversation_log_path,
+    )
 
     if args.serve_ui:
         deps.serve_conversation_ui(

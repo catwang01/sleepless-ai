@@ -753,13 +753,16 @@ def resolve_conversation_log_path(
     if not session_id:
         session_id = _resolve_session_id_from_rounds(rounds)
     timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M")
-    filename = f"{timestamp}-{session_id or 'unknown-session'}.json"
     path = Path(path_text)
+    requires_session_id = "{session_id}" in path_text or not path.suffix or path.name == "conversation.json"
+
+    if requires_session_id and not session_id:
+        raise ValueError("Session id is required to resolve conversation log path")
+
+    filename = f"{timestamp}-{session_id}.json"
 
     if "{session_id}" in path_text or "{timestamp}" in path_text:
-        return Path(
-            path_text.replace("{session_id}", session_id or "unknown-session").replace("{timestamp}", timestamp)
-        ).resolve()
+        return Path(path_text.replace("{session_id}", session_id or "").replace("{timestamp}", timestamp)).resolve()
 
     if not path.suffix:
         return (path / filename).resolve()
