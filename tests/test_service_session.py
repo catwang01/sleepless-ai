@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from sla.services import Session
+from sla.domain import SessionRef as Session
 
 
 def test_session_save_and_load_roundtrip(tmp_path: Path) -> None:

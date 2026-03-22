@@ -8,8 +8,8 @@ from typing import Callable
 from typing import Any
 from uuid import uuid4
 
+from sla.domain import SessionRef
 from sla.models.session import Session as ConversationSession
-from sla.services.session import Session
 
 
 def _default_write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
@@ -35,7 +35,7 @@ class SessionManager:
         self._write_conversation_log = write_conversation_log or _default_write_conversation_log
         self._conversation_payload: dict[str, Any] | None = None
         self._session_entries: list[dict[str, Any]] = []
-        self._path_session = Session.create(session_id=self._session_id)
+        self._path_session = SessionRef.create(session_id=self._session_id)
 
     @property
     def conversation_log_path(self) -> Path | None:
@@ -72,7 +72,7 @@ class SessionManager:
         created_value = created_at or self._now_iso()
         normalized_sla_session_id = self.normalize_session_id(sla_session_id)
         if normalized_sla_session_id:
-            self._path_session = Session.create(
+            self._path_session = SessionRef.create(
                 session_id=normalized_sla_session_id,
                 created_at=created_value,
             )
@@ -316,7 +316,7 @@ class SessionManager:
     ) -> Path:
         resolved_session_id = self.normalize_session_id(session_id)
         if resolved_session_id:
-            self._path_session = Session.create(
+            self._path_session = SessionRef.create(
                 session_id=resolved_session_id,
                 init_time=session_init_time or self._path_session.init_time,
             )

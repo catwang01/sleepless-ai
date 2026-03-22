@@ -28,7 +28,7 @@ from sla.presentation.tui.input import append_prompt_history, clear_prompt_statu
 from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_next_task_after_done, prompt_task
 from sla.presentation.tui.viewer import serve_conversation_ui
 from sla.services import main_agent_loop
-from sla.services import CodexService, GitService, Session, SessionManager, chat_with_json_extraction
+from sla.services import CodexService, GitService, SessionManager, chat_with_json_extraction
 from sla.services.prompts import MAIN_AGENT_SYSTEM_PROMPT
 from sla.utils.chat_result import extract_visible_text
 from sla.utils.token_usage import format_token_usage, summarize_token_usage
