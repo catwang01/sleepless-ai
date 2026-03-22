@@ -1105,7 +1105,7 @@ def _build_run_parser(name: str, *, with_resume_option: bool) -> argparse.Argume
     parser.add_argument(
         "--max-rounds",
         type=int,
-        default=8,
+        default=20,
         help="Max Codex conversation rounds per run session (count resets when a session stops).",
     )
     parser.add_argument("--codex-timeout-seconds", type=int, default=300, help="Per codex call timeout in seconds.")

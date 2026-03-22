@@ -262,6 +262,15 @@ def test_parse_args_supports_verbose_flag_for_legacy_run_mode() -> None:
     assert args.verbose is True
 
 
+def test_parse_args_defaults_max_rounds_to_20() -> None:
+    module = _load_module()
+
+    args = module._parse_args(["--config", "dummy.json"])
+
+    assert args.command == "run"
+    assert args.max_rounds == 20
+
+
 def test_parse_args_defaults_to_help_without_args() -> None:
     module = _load_module()
 
