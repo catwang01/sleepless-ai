@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 
 def _load_module():
     module_path = Path(__file__).resolve().parents[1] / "src" / "sla" / "simple_codex_loop.py"
@@ -107,9 +109,8 @@ def test_resolve_conversation_log_path_rewrites_legacy_default_name_without_sess
     module = _load_module()
     rounds = [{"session_id": None}, {"session_id_missing": True}]
 
-    path = module.resolve_conversation_log_path(".sla/sessions/conversation.json", rounds)
-
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-unknown-session\.json", path.name)
+    with pytest.raises(ValueError, match="Session id is required"):
+        module.resolve_conversation_log_path(".sla/sessions/conversation.json", rounds)
 
 
 def test_resolve_conversation_log_path_prefers_top_level_session_placeholder() -> None:
