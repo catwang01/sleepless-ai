@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -40,13 +41,28 @@ class RunLoopDeps(BaseModel):
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     queues = AgentRenderQueues()
 
+    def _build_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> list[str]:
+        quoted_config = shlex.quote(config_path)
+        quoted_log_path = shlex.quote(str(conversation_log_path))
+        lines = ["Resume commands:"]
+        if session_id:
+            quoted_session_id = shlex.quote(session_id)
+            lines.append(f"  sla resume --config {quoted_config} {quoted_session_id}")
+        else:
+            lines.append("  session id unavailable in this run (cannot resume by session id)")
+        lines.append(f"  sla resume --config {quoted_config} {quoted_log_path}")
+        return lines
+
     def _render_event(event: str, payload: dict[str, Any]) -> str | None:
         if event == "plain_text":
             return str(payload.get("text") or "")
         if event == "statusline_update":
+            repo_path_text = str(payload.get("repo_path") or "")
+            repo_path = Path(repo_path_text) if repo_path_text else Path(".")
+            worktree_name = _resolve_statusline_worktree_name(repo_path, payload.get("worktree_session"))
             deps.set_prompt_statusline(
                 _render_statusline(
-                    str(payload.get("worktree_name") or "-"),
+                    worktree_name,
                     int(payload.get("total_tokens") or 0),
                     payload.get("active_session_id"),
                     str(payload.get("sla_session_id") or ""),
@@ -86,6 +102,16 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             return f"Conversation log written to: {payload.get('path')}"
         if event == "conversation_json_endpoint":
             return "Conversation JSON endpoint (when UI is running): /api/conversation"
+        if event == "resume_hints":
+            conversation_log_path = Path(str(payload.get("conversation_log_path") or "")).resolve()
+            session_id = payload.get("session_id")
+            for line in _build_resume_hints(
+                config_path=args.config,
+                session_id=session_id if isinstance(session_id, str) else None,
+                conversation_log_path=conversation_log_path,
+            ):
+                print(line)
+            return None
         return str(payload.get("text") or "")
 
     def _render_pending_events() -> None:
@@ -178,7 +204,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     )
 
     result = runner.run(
-        config_path=args.config,
         initial_message_seed=next_message_seed,
         max_rounds=args.max_rounds,
         repo_path=repo_path,
@@ -195,7 +220,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         commit_message_model=commit_message_model,
         active_session_id=active_session_id,
         conversation_log_arg=args.conversation_log,
-        resolve_statusline_worktree_name=_resolve_statusline_worktree_name,
     )
 
     _render_pending_events()

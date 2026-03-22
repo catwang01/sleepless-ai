@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import shlex
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -356,19 +355,6 @@ def _extract_total_tokens(usage: Any) -> int:
     return 0
 
 
-def _build_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> list[str]:
-    quoted_config = shlex.quote(config_path)
-    quoted_log_path = shlex.quote(str(conversation_log_path))
-    lines = ["Resume commands:"]
-    if session_id:
-        quoted_session_id = shlex.quote(session_id)
-        lines.append(f"  sla resume --config {quoted_config} {quoted_session_id}")
-    else:
-        lines.append("  session id unavailable in this run (cannot resume by session id)")
-    lines.append(f"  sla resume --config {quoted_config} {quoted_log_path}")
-    return lines
-
-
 class AgentLoopRunner:
     def __init__(
         self,
@@ -423,7 +409,6 @@ class AgentLoopRunner:
     def run(
         self,
         *,
-        config_path: str,
         initial_message_seed: str | None,
         max_rounds: int,
         repo_path: Path,
@@ -440,7 +425,6 @@ class AgentLoopRunner:
         commit_message_model: str | None,
         active_session_id: str | None,
         conversation_log_arg: str,
-        resolve_statusline_worktree_name: Any,
     ) -> dict[str, Any]:
         goal = ""
         current_message = ""
@@ -475,11 +459,11 @@ class AgentLoopRunner:
         )
         conversation_session.flush()
 
-        statusline_worktree_name = resolve_statusline_worktree_name(repo_path, worktree_session)
         self.emit_event(
             "statusline_update",
             {
-                "worktree_name": statusline_worktree_name,
+                "repo_path": str(repo_path),
+                "worktree_session": worktree_session,
                 "total_tokens": statusline_total_tokens,
                 "active_session_id": active_session_id,
                 "sla_session_id": sla_session_id,
@@ -490,7 +474,8 @@ class AgentLoopRunner:
             self.emit_event(
                 "statusline_update",
                 {
-                    "worktree_name": statusline_worktree_name,
+                    "repo_path": str(repo_path),
+                    "worktree_session": worktree_session,
                     "total_tokens": statusline_total_tokens,
                     "active_session_id": active_session_id,
                     "sla_session_id": sla_session_id,
@@ -499,7 +484,6 @@ class AgentLoopRunner:
 
         def _merge_if_requested(trigger: str) -> None:
             nonlocal worktree_session
-            nonlocal statusline_worktree_name
             merge_result = self.merge_codex_worktree(
                 base_repo_path=repo_path,
                 worktree_session=worktree_session,
@@ -510,7 +494,6 @@ class AgentLoopRunner:
                     {"trigger": trigger, "merged_branch": merge_result.get("merged_branch")},
                 )
                 worktree_session = None
-                statusline_worktree_name = resolve_statusline_worktree_name(repo_path, worktree_session)
                 _refresh_statusline()
                 return
             if merge_result.get("skipped"):
@@ -581,7 +564,6 @@ class AgentLoopRunner:
                         if round_session_id:
                             active_session_id = round_session_id
 
-                        statusline_worktree_name = resolve_statusline_worktree_name(repo_path, worktree_session)
                         statusline_total_tokens += _extract_total_tokens(codex_result.get("token_usage"))
                         _refresh_statusline()
 
@@ -724,12 +706,13 @@ class AgentLoopRunner:
         conversation_session.get_conversation_payload()
         self.emit_event("conversation_log_written", {"path": str(conversation_log_path)})
         self.emit_event("conversation_json_endpoint", {})
-        for resume_line in _build_resume_hints(
-            config_path=config_path,
-            session_id=latest_session_id,
-            conversation_log_path=conversation_log_path,
-        ):
-            self.emit_event("plain_text", {"text": resume_line})
+        self.emit_event(
+            "resume_hints",
+            {
+                "session_id": latest_session_id,
+                "conversation_log_path": str(conversation_log_path),
+            },
+        )
 
         return {
             "exit_code": exit_code,
