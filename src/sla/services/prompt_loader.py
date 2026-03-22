@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+class PromptLoader:
+    def __init__(self, prompts_dir: Path | None = None) -> None:
+        self.prompts_dir = prompts_dir or (Path(__file__).resolve().parent.parent / "prompts")
+        self._cache: dict[str, str] = {}
+
+    def load(self, prompt_name: str) -> str:
+        normalized_name = (prompt_name or "").strip()
+        if not normalized_name:
+            raise ValueError("prompt_name must be a non-empty string")
+
+        filename = normalized_name if normalized_name.endswith(".md") else f"{normalized_name}.md"
+        if filename in self._cache:
+            return self._cache[filename]
+
+        path = self.prompts_dir / filename
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError(f"Prompt file not found: {path}")
+
+        content = path.read_text(encoding="utf-8").strip()
+        if not content:
+            raise ValueError(f"Prompt file is empty: {path}")
+
+        self._cache[filename] = content
+        return content
+
