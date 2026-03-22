@@ -139,6 +139,30 @@ def test_resolve_conversation_log_path_prefers_top_level_session_id_placeholder(
     assert path.name == "sess_top_level_new_001.json"
 
 
+def test_resolve_conversation_log_path_uses_session_init_time_when_available() -> None:
+    module = _load_module()
+
+    path = module.resolve_conversation_log_path(
+        ".sla/sessions/conversation.json",
+        rounds=[],
+        session={"session_id": "sess_top_level_new_001", "init_time": "2026-03-22-11-58"},
+    )
+
+    assert path.name == "2026-03-22-11-58-sess_top_level_new_001.json"
+
+
+def test_resolve_conversation_log_path_supports_init_time_placeholder() -> None:
+    module = _load_module()
+
+    path = module.resolve_conversation_log_path(
+        ".sla/sessions/{session_id}_{init_time}.dat",
+        rounds=[],
+        session={"id": "sess_top_level_001", "init_time": "2026-03-22-12-30"},
+    )
+
+    assert path.name == "sess_top_level_001_2026-03-22-12-30.dat"
+
+
 def test_discover_session_id_accepts_non_uuid_session_id_fields() -> None:
     module = _load_module()
     output = '\n'.join([
@@ -242,6 +266,189 @@ def test_resolve_resume_session_id_returns_none_for_invalid_conversation_log(tmp
     session_id = module.resolve_resume_session_id(str(conversation_path))
 
     assert session_id is None
+
+
+def test_read_latest_session_ref_from_conversation_log_reads_id_and_init_time(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "session_ref": {
+                    "session_id": "sess_top_level_001",
+                    "init_time": "2026-03-22-12-30",
+                },
+                "session": {"session_id": "sess_fallback"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ref = module.read_latest_session_ref_from_conversation_log(conversation_path)
+
+    assert ref == {
+        "id": "sess_top_level_001",
+        "session_id": "sess_top_level_001",
+        "init_time": "2026-03-22-12-30",
+    }
+
+
+def test_read_latest_session_ref_from_conversation_log_falls_back_to_created_at(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "created_at": "2026-03-22T12:30:44+00:00",
+                "session": {"session_id": "sess_top_level_001"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ref = module.read_latest_session_ref_from_conversation_log(conversation_path)
+
+    assert ref == {
+        "id": "sess_top_level_001",
+        "session_id": "sess_top_level_001",
+        "init_time": "2026-03-22-12-30",
+    }
+
+
+def test_read_latest_session_ref_from_conversation_log_returns_none_for_invalid_init_time(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "session_ref": {
+                    "session_id": "sess_top_level_001",
+                    "init_time": "not-a-time",
+                },
+                "session": {"session_id": "sess_top_level_001"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ref = module.read_latest_session_ref_from_conversation_log(conversation_path)
+
+    assert ref is None
+
+
+def test_resolve_session_data_path_builds_expected_filename(tmp_path: Path) -> None:
+    module = _load_module()
+
+    resolved = module.resolve_session_data_path(
+        storage_dir=tmp_path,
+        session_id="sess_top_level_001",
+        init_time="2026-03-22-12-30",
+        suffix=".dat",
+    )
+
+    assert resolved == (tmp_path / "sess_top_level_001_2026-03-22-12-30.dat").resolve()
+
+
+def test_resolve_session_data_path_rejects_invalid_init_time(tmp_path: Path) -> None:
+    module = _load_module()
+
+    with pytest.raises(ValueError, match="Invalid session init_time format"):
+        module.resolve_session_data_path(
+            storage_dir=tmp_path,
+            session_id="sess_top_level_001",
+            init_time="2026/03/22 12:30",
+        )
+
+
+def test_resolve_resume_session_data_path_locates_existing_code_file(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "session_ref": {
+                    "session_id": "sess_top_level_001",
+                    "init_time": "2026-03-22-12-30",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    code_file = tmp_path / "sess_top_level_001_2026-03-22-12-30.dat"
+    code_file.write_text("print('ok')\n", encoding="utf-8")
+
+    resolved = module.resolve_resume_session_data_path(
+        str(conversation_path),
+        storage_dir=tmp_path,
+    )
+
+    assert resolved == code_file.resolve()
+
+
+def test_resolve_resume_session_data_path_returns_none_when_code_file_missing(tmp_path: Path) -> None:
+    module = _load_module()
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(
+        json.dumps(
+            {
+                "session_ref": {
+                    "session_id": "sess_top_level_001",
+                    "init_time": "2026-03-22-12-30",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    resolved = module.resolve_resume_session_data_path(
+        str(conversation_path),
+        storage_dir=tmp_path,
+    )
+
+    assert resolved is None
+
+
+def test_resolve_resume_session_data_path_keeps_sessions_isolated(tmp_path: Path) -> None:
+    module = _load_module()
+    storage_dir = tmp_path / "storage"
+    storage_dir.mkdir(parents=True)
+
+    session_a_log = tmp_path / "session-a.json"
+    session_b_log = tmp_path / "session-b.json"
+    session_a_log.write_text(
+        json.dumps(
+            {
+                "session_ref": {
+                    "session_id": "sess_A",
+                    "init_time": "2026-03-22-10-00",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    session_b_log.write_text(
+        json.dumps(
+            {
+                "session_ref": {
+                    "session_id": "sess_B",
+                    "init_time": "2026-03-22-10-05",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    file_a = storage_dir / "sess_A_2026-03-22-10-00.dat"
+    file_b = storage_dir / "sess_B_2026-03-22-10-05.dat"
+    file_a.write_text("A", encoding="utf-8")
+    file_b.write_text("B", encoding="utf-8")
+
+    resolved_a = module.resolve_resume_session_data_path(str(session_a_log), storage_dir=storage_dir)
+    resolved_b = module.resolve_resume_session_data_path(str(session_b_log), storage_dir=storage_dir)
+
+    assert resolved_a == file_a.resolve()
+    assert resolved_b == file_b.resolve()
+    assert resolved_a != resolved_b
 
 
 def test_parse_args_defaults_legacy_options_to_run_subcommand() -> None:

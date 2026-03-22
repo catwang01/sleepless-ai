@@ -34,6 +34,8 @@ class SessionManager:
         self._write_conversation_log = write_conversation_log or _default_write_conversation_log
         self._conversation_payload: dict[str, Any] | None = None
         self._session_entries: list[dict[str, Any]] = []
+        self._session_init_time = self._now_path_timestamp()
+        self._path_session_id = self._session_id
 
     @property
     def conversation_log_path(self) -> Path | None:
@@ -53,6 +55,34 @@ class SessionManager:
     def _now_iso() -> str:
         return datetime.now(timezone.utc).isoformat()
 
+    @staticmethod
+    def _now_path_timestamp() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M")
+
+    @staticmethod
+    def _normalize_session_init_time(value: Any) -> str | None:
+        if not isinstance(value, str):
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @staticmethod
+    def _session_init_time_from_created_at(created_at: str | None) -> str | None:
+        if not isinstance(created_at, str) or not created_at.strip():
+            return None
+        try:
+            parsed = datetime.fromisoformat(created_at.strip())
+        except ValueError:
+            return None
+        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d-%H-%M")
+
+    def _build_session_ref(self) -> dict[str, str]:
+        return {
+            "id": self._path_session_id,
+            "init_time": self._session_init_time,
+            "session_id": self._path_session_id,
+        }
+
     def start_conversation(
         self,
         *,
@@ -65,6 +95,14 @@ class SessionManager:
         created_at: str | None = None,
     ) -> None:
         created_value = created_at or self._now_iso()
+        parsed_init_time = self._session_init_time_from_created_at(created_value)
+        if parsed_init_time:
+            self._session_init_time = parsed_init_time
+        normalized_sla_session_id = self.normalize_session_id(sla_session_id)
+        if normalized_sla_session_id:
+            self._path_session_id = normalized_sla_session_id
+
+        session_ref = self._build_session_ref()
         session_payload = Session(
             session_id=codex_session_id,
             user_id=None,
@@ -75,6 +113,7 @@ class SessionManager:
             metadata={
                 "round_count": 0,
                 "codex_token_usage_total": {},
+                "session_ref": session_ref,
             },
         )
         self._conversation_payload = {
@@ -85,6 +124,7 @@ class SessionManager:
             "codex_session_id": codex_session_id,
             "sla_session_id": sla_session_id,
             "max_rounds": max_rounds,
+            "session_ref": session_ref,
             "session": session_payload.model_dump(mode="json", exclude_none=True),
             "codex_token_usage_total": {},
             "rounds": [],
@@ -207,8 +247,10 @@ class SessionManager:
             metadata={
                 "round_count": len(self._conversation_payload.get("rounds") or []),
                 "codex_token_usage_total": codex_token_usage_total,
+                "session_ref": self._build_session_ref(),
             },
         )
+        self._conversation_payload["session_ref"] = self._build_session_ref()
         self._conversation_payload["session"] = session_payload.model_dump(mode="json", exclude_none=True)
 
     def record_round(
@@ -268,9 +310,16 @@ class SessionManager:
         path_text: str,
         resolve_conversation_log_path: Callable[[str, list[dict[str, Any]], dict[str, Any] | None], Path],
         session_id: str | None,
+        session_init_time: str | None = None,
     ) -> Path:
         resolved_session_id = self.normalize_session_id(session_id)
-        session_payload = {"session_id": resolved_session_id} if resolved_session_id else None
+        resolved_session_init_time = self._normalize_session_init_time(session_init_time)
+        if resolved_session_id:
+            self._path_session_id = resolved_session_id
+        if resolved_session_init_time:
+            self._session_init_time = resolved_session_init_time
+
+        session_payload = self._build_session_ref() if resolved_session_id else None
         resolved_path = resolve_conversation_log_path(
             path_text=path_text,
             rounds=self.get_rounds(),
@@ -320,6 +369,10 @@ class SessionManager:
     @property
     def session_id(self) -> str:
         return self._session_id
+
+    @property
+    def session_init_time(self) -> str:
+        return self._session_init_time
 
     @property
     def max_messages(self) -> int:

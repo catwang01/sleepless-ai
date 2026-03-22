@@ -62,6 +62,7 @@ Requirements:
 UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b"
 )
+SESSION_INIT_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$")
 TASK_CANCELLED_HISTORY_ENTRY = "[system] 用户取消了输入"
 TOKEN_USAGE_ALIASES = {
     "input_tokens": ("input_tokens", "prompt_tokens", "inputTokenCount"),
@@ -738,21 +739,46 @@ def _resolve_session_id_from_rounds(rounds: list[dict[str, Any]]) -> str | None:
     return next((r["session_id"] for r in rounds if isinstance(r.get("session_id"), str) and r["session_id"]), None)
 
 
+def _normalize_session_init_time(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip()
+    if not normalized:
+        return None
+    if not SESSION_INIT_TIME_RE.fullmatch(normalized):
+        return None
+    return normalized
+
+
+def _session_init_time_from_iso(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d-%H-%M")
+
+
 def resolve_conversation_log_path(
     path_text: str,
     rounds: list[dict[str, Any]],
     session: dict[str, Any] | None = None,
 ) -> Path:
     session_id: str | None = None
+    session_init_time: str | None = None
     if isinstance(session, dict):
         session_value = session.get("session_id")
         if not isinstance(session_value, str) or not session_value.strip():
             session_value = session.get("id")
         if isinstance(session_value, str) and session_value.strip():
             session_id = session_value.strip()
+        init_time_value = session.get("init_time")
+        if isinstance(init_time_value, str) and init_time_value.strip():
+            session_init_time = init_time_value.strip()
     if not session_id:
         session_id = _resolve_session_id_from_rounds(rounds)
-    timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M")
+    timestamp = session_init_time or datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M")
     path = Path(path_text)
     requires_session_id = "{session_id}" in path_text or not path.suffix or path.name == "conversation.json"
 
@@ -761,8 +787,12 @@ def resolve_conversation_log_path(
 
     filename = f"{timestamp}-{session_id}.json"
 
-    if "{session_id}" in path_text or "{timestamp}" in path_text:
-        return Path(path_text.replace("{session_id}", session_id or "").replace("{timestamp}", timestamp)).resolve()
+    if "{session_id}" in path_text or "{timestamp}" in path_text or "{init_time}" in path_text:
+        return Path(
+            path_text.replace("{session_id}", session_id or "")
+            .replace("{timestamp}", timestamp)
+            .replace("{init_time}", timestamp)
+        ).resolve()
 
     if not path.suffix:
         return (path / filename).resolve()
@@ -771,6 +801,71 @@ def resolve_conversation_log_path(
         return path.with_name(filename).resolve()
 
     return path.resolve()
+
+
+def read_latest_session_ref_from_conversation_log(path: Path) -> dict[str, str] | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    if not isinstance(payload, dict):
+        return None
+
+    session_payload = payload.get("session") if isinstance(payload.get("session"), dict) else None
+    metadata = session_payload.get("metadata") if isinstance(session_payload, dict) and isinstance(session_payload.get("metadata"), dict) else None
+
+    session_ref_candidates: list[dict[str, Any]] = []
+    if isinstance(payload.get("session_ref"), dict):
+        session_ref_candidates.append(payload["session_ref"])
+    if isinstance(metadata, dict) and isinstance(metadata.get("session_ref"), dict):
+        session_ref_candidates.append(metadata["session_ref"])
+
+    session_id: str | None = None
+    for candidate in session_ref_candidates:
+        raw = candidate.get("session_id")
+        if not isinstance(raw, str) or not raw.strip():
+            raw = candidate.get("id")
+        if isinstance(raw, str) and raw.strip():
+            session_id = raw.strip()
+            break
+
+    if not session_id and isinstance(session_payload, dict):
+        raw = session_payload.get("session_id")
+        if not isinstance(raw, str) or not raw.strip():
+            raw = session_payload.get("id")
+        if isinstance(raw, str) and raw.strip():
+            session_id = raw.strip()
+
+    if not session_id:
+        rounds = payload.get("rounds")
+        if isinstance(rounds, list):
+            for round_record in reversed(rounds):
+                if not isinstance(round_record, dict):
+                    continue
+                raw = round_record.get("session_id")
+                if isinstance(raw, str) and raw.strip():
+                    session_id = raw.strip()
+                    break
+
+    init_time: str | None = None
+    for candidate in session_ref_candidates:
+        init_time = _normalize_session_init_time(candidate.get("init_time"))
+        if init_time:
+            break
+
+    if not init_time:
+        init_time = _session_init_time_from_iso(payload.get("created_at"))
+    if not init_time and isinstance(session_payload, dict):
+        init_time = _session_init_time_from_iso(session_payload.get("created_at"))
+
+    if not session_id or not init_time:
+        return None
+    return {
+        "id": session_id,
+        "session_id": session_id,
+        "init_time": init_time,
+    }
 
 
 def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
@@ -798,6 +893,51 @@ def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
         if isinstance(session_id, str) and session_id.strip():
             return session_id.strip()
     return None
+
+
+def resolve_session_data_path(*, storage_dir: Path, session_id: str, init_time: str, suffix: str = ".dat") -> Path:
+    normalized_session_id = session_id.strip() if isinstance(session_id, str) else ""
+    if not normalized_session_id:
+        raise ValueError("Session id is required")
+
+    normalized_init_time = _normalize_session_init_time(init_time)
+    if not normalized_init_time:
+        raise ValueError("Invalid session init_time format, expected YYYY-MM-DD-HH-MM")
+
+    normalized_suffix = suffix if suffix.startswith(".") else f".{suffix}"
+    return (storage_dir / f"{normalized_session_id}_{normalized_init_time}{normalized_suffix}").resolve()
+
+
+def resolve_resume_session_data_path(
+    resume_value: str | None,
+    *,
+    storage_dir: Path,
+    suffix: str = ".dat",
+) -> Path | None:
+    if resume_value is None:
+        return None
+
+    value = resume_value.strip()
+    if not value:
+        return None
+
+    candidate = Path(value).expanduser()
+    if not candidate.exists() or not candidate.is_file():
+        return None
+
+    session_ref = read_latest_session_ref_from_conversation_log(candidate)
+    if not session_ref:
+        return None
+
+    resolved = resolve_session_data_path(
+        storage_dir=storage_dir,
+        session_id=session_ref["session_id"],
+        init_time=session_ref["init_time"],
+        suffix=suffix,
+    )
+    if not resolved.exists() or not resolved.is_file():
+        return None
+    return resolved
 
 
 def resolve_resume_session_id(resume_value: str | None) -> str | None:
