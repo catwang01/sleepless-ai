@@ -17,6 +17,17 @@ from sla.command.init_command import run_init_command
 from sla.command.resume_command import run_resume_command
 from sla.command.run_command import RunLoopDeps, run_loop_command
 from sla.config import load_supervisor_config
+from sla.domain.activity_summary import (
+    format_activity_summary,
+    freeze_activity_summary,
+    new_activity_summary,
+    record_activity,
+)
+from sla.domain.commit_message_policy import (
+    normalize_commit_message,
+    normalize_commit_message as _normalize_commit_message,
+    resolve_commit_message_model as _resolve_commit_message_model,
+)
 from sla.infrastructure.session_store import (
     read_latest_session_id_from_conversation_log,
     read_latest_session_ref_from_conversation_log,
@@ -48,79 +59,6 @@ def _configure_logging(verbose: bool) -> None:
         format="%(asctime)s %(levelname)s %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
         force=True,
-    )
-
-
-def _new_activity_summary() -> dict[str, Any]:
-    return {
-        "read_files": set(),
-        "modified_files": set(),
-        "deleted_files": set(),
-        "searches": 0,
-        "commands": 0,
-    }
-
-
-def _extract_path_from_action_message(message: str) -> str | None:
-    if ":" not in message:
-        return None
-    payload = message.split(":", 1)[1].strip()
-    if not payload:
-        return None
-    path = payload.split(" (", 1)[0].strip()
-    return path or None
-
-
-def _record_activity(summary: dict[str, Any], message: str) -> None:
-    if message.startswith("读取文件:"):
-        path = _extract_path_from_action_message(message)
-        if path:
-            summary["read_files"].add(path)
-        return
-    if message.startswith("修改文件:"):
-        path = _extract_path_from_action_message(message)
-        if path:
-            summary["modified_files"].add(path)
-        return
-    if message.startswith("删除文件:"):
-        path = _extract_path_from_action_message(message)
-        if path:
-            summary["deleted_files"].add(path)
-        return
-    if message.startswith("搜索内容:") or message.startswith("搜索文件:"):
-        summary["searches"] += 1
-        return
-    if message.startswith("运行命令:"):
-        summary["commands"] += 1
-        return
-    if message.startswith("查看目录:"):
-        summary["commands"] += 1
-        return
-
-
-def _freeze_activity_summary(summary: dict[str, Any]) -> dict[str, Any]:
-    read_files = sorted(summary["read_files"])
-    modified_files = sorted(summary["modified_files"])
-    deleted_files = sorted(summary["deleted_files"])
-    return {
-        "read_file_count": len(read_files),
-        "modified_file_count": len(modified_files),
-        "deleted_file_count": len(deleted_files),
-        "search_count": int(summary["searches"]),
-        "command_count": int(summary["commands"]),
-        "read_files": read_files,
-        "modified_files": modified_files,
-        "deleted_files": deleted_files,
-    }
-
-
-def _format_activity_summary(summary: dict[str, Any]) -> str:
-    return (
-        f"读文件 {summary['read_file_count']} 个, "
-        f"改文件 {summary['modified_file_count']} 个, "
-        f"删文件 {summary['deleted_file_count']} 个, "
-        f"搜索 {summary['search_count']} 次, "
-        f"命令 {summary['command_count']} 条"
     )
 
 
@@ -173,12 +111,12 @@ def run_codex_exec(
     )
     LOGGER.debug("Built codex command: %s", cmd)
     env = _build_codex_subprocess_env(proxy_env=proxy_env, clear_proxy_env=clear_proxy_env)
-    activity = _new_activity_summary()
+    activity = new_activity_summary()
     def _emit_stdout(line: str) -> None:
         message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stdout")
         if not message:
             return
-        _record_activity(activity, message)
+        record_activity(activity, message)
         sys.stdout.write(f"[codex] {message}\n")
         sys.stdout.flush()
 
@@ -186,7 +124,7 @@ def run_codex_exec(
         message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stderr")
         if not message:
             return
-        _record_activity(activity, message)
+        record_activity(activity, message)
         sys.stderr.write(f"[codex] {message}\n")
         sys.stderr.flush()
 
@@ -219,7 +157,7 @@ def run_codex_exec(
         "session_id_missing": session_id is None,
         "token_usage": token_usage,
         "command": cmd,
-        "activity_summary": _freeze_activity_summary(activity),
+        "activity_summary": freeze_activity_summary(activity),
     }
     if worktree_info is not None:
         if session_id:
@@ -637,40 +575,7 @@ def _generate_commit_message_from_staged_diff(
         return None
 
     content = extract_visible_text(chat_result)
-    return _normalize_commit_message(content)
-
-
-def _normalize_commit_message(raw: str) -> str | None:
-    cleaned = re.sub(r"(?is)<think>.*?</think>", "\n", raw)
-    blocked_exact = {"<think>", "think", "<analysis>", "analysis"}
-    conventional_re = re.compile(
-        r"(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?:\s+\S.+",
-        flags=re.IGNORECASE,
-    )
-    for line in cleaned.splitlines():
-        msg = line.strip().strip("`").strip('"').strip("'")
-        if not msg:
-            continue
-        msg = re.sub(r"^[-*]\s+", "", msg)
-        lowered = msg.lower()
-        for prefix in ("commit message:", "commit:", "subject:"):
-            if lowered.startswith(prefix):
-                msg = msg[len(prefix) :].strip()
-                lowered = msg.lower()
-                break
-        if not msg:
-            continue
-        if lowered in blocked_exact:
-            continue
-        if lowered.startswith(("thinking", "analysis", "reasoning", "<think", "</think>")):
-            continue
-        conventional_match = conventional_re.search(msg)
-        if conventional_match:
-            msg = conventional_match.group(0).strip()
-        if len(msg) > 120:
-            msg = msg[:120].rstrip()
-        return msg
-    return None
+    return normalize_commit_message(content)
 
 
 def discover_session_id(output: str) -> str | None:
@@ -679,15 +584,6 @@ def discover_session_id(output: str) -> str | None:
 
 def discover_token_usage(output: str) -> dict[str, int] | None:
     return _CODEX_SERVICE.discover_token_usage(output)
-
-
-def _resolve_commit_message_model(manager_model: str | None, manager_models: list[str] | None) -> str:
-    if isinstance(manager_model, str) and manager_model.strip():
-        return manager_model.strip()
-    for model in manager_models or []:
-        if isinstance(model, str) and model.strip():
-            return model.strip()
-    return "gpt-5.4-mini"
 
 
 def _build_run_parser(name: str, *, with_resume_option: bool) -> argparse.ArgumentParser:
@@ -791,9 +687,9 @@ def _run_loop(args: argparse.Namespace) -> int:
         prompt_task=prompt_task,
         run_codex_exec=run_codex_exec,
         merge_codex_worktree=merge_codex_worktree,
-        freeze_activity_summary=_freeze_activity_summary,
-        new_activity_summary=_new_activity_summary,
-        format_activity_summary=_format_activity_summary,
+        freeze_activity_summary=freeze_activity_summary,
+        new_activity_summary=new_activity_summary,
+        format_activity_summary=format_activity_summary,
         format_token_usage=format_token_usage,
         main_agent_system_prompt=MAIN_AGENT_SYSTEM_PROMPT,
         judge_next_step=main_agent_loop.judge_next_step,
