@@ -65,6 +65,5 @@ def test_session_manager_auto_flushes_conversation_updates(tmp_path: Path) -> No
     assert payload["status"] == "done"
     assert payload["codex_session_id"] == "sess_001"
     assert payload["rounds"][0]["message"] == "task-1"
-    assert payload["session"]["entries"]["entry_1"]["content"] == "task-1"
-    assert payload["session"]["entries"]["entry_3"]["content"] == "done"
-
+    assert payload["session"]["entries"][0]["content"] == "task-1"
+    assert payload["session"]["entries"][2]["content"] == "done"

@@ -33,8 +33,7 @@ class SessionManager:
         self._auto_flush = bool(auto_flush)
         self._write_conversation_log = write_conversation_log or _default_write_conversation_log
         self._conversation_payload: dict[str, Any] | None = None
-        self._session_entries: dict[str, dict[str, Any]] = {}
-        self._entry_index = 1
+        self._session_entries: list[dict[str, Any]] = []
 
     @property
     def conversation_log_path(self) -> Path | None:
@@ -93,11 +92,6 @@ class SessionManager:
         }
         self._flush_if_needed()
 
-    def _next_entry_key(self) -> str:
-        key = f"entry_{self._entry_index}"
-        self._entry_index += 1
-        return key
-
     def _append_round_entries(self, round_record: dict[str, Any]) -> None:
         user_input = round_record.get("message") or round_record.get("task")
         if not isinstance(user_input, str) or not user_input.strip():
@@ -136,7 +130,7 @@ class SessionManager:
             "session_id_missing": round_record.get("session_id_missing"),
         }
 
-        self._session_entries[self._next_entry_key()] = {
+        self._session_entries.append({
             "role": "user",
             "content": user_input.strip(),
             "timestamp": turn_timestamp,
@@ -144,8 +138,8 @@ class SessionManager:
                 **common_state,
                 "phase": "user_input",
             },
-        }
-        self._session_entries[self._next_entry_key()] = {
+        })
+        self._session_entries.append({
             "role": "main_agent",
             "content": user_input.strip(),
             "timestamp": turn_timestamp,
@@ -153,11 +147,10 @@ class SessionManager:
                 **common_state,
                 "phase": "main_agent_output",
             },
-        }
+        })
 
-        nested_dialogues: dict[str, dict[str, Any]] = {}
+        nested_dialogues: list[dict[str, Any]] = []
         if isinstance(messages, list):
-            nested_idx = 1
             for message in messages:
                 if not isinstance(message, dict):
                     continue
@@ -165,17 +158,16 @@ class SessionManager:
                 content = message.get("content")
                 if not isinstance(role, str) or not isinstance(content, str):
                     continue
-                nested_dialogues[f"dialogue_{nested_idx}"] = {
+                nested_dialogues.append({
                     "role": role,
                     "content": content,
                     "timestamp": message.get("timestamp"),
                     "system_state": {
                         "source": "round_messages",
                     },
-                }
-                nested_idx += 1
+                })
 
-        self._session_entries[self._next_entry_key()] = {
+        self._session_entries.append({
             "role": "subagent",
             "content": subagent_output,
             "timestamp": turn_timestamp,
@@ -185,8 +177,8 @@ class SessionManager:
                 "stderr_tail": round_record.get("codex_stderr_tail"),
             },
             "nested_dialogues": nested_dialogues,
-        }
-        self._session_entries[self._next_entry_key()] = {
+        })
+        self._session_entries.append({
             "role": "main_agent",
             "content": final_response,
             "timestamp": turn_timestamp,
@@ -196,7 +188,7 @@ class SessionManager:
                 "done": judge_decision.get("done") if isinstance(judge_decision, dict) else None,
                 "next_task": judge_decision.get("next_task") if isinstance(judge_decision, dict) else None,
             },
-        }
+        })
 
     def _refresh_session_payload(self, *, status: str, codex_session_id: str | None, codex_token_usage_total: dict[str, Any]) -> None:
         if not isinstance(self._conversation_payload, dict):
