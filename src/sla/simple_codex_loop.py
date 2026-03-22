@@ -6,7 +6,6 @@ import ast
 import json
 import logging
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -19,7 +18,7 @@ from openai import OpenAI
 from sla.command.init_command import run_init_command
 from sla.command.run_command import run_loop
 from sla.command.resume_command import run_resume_command
-from sla.config import load_supervisor_config, resolve_commit_message_model as _resolve_commit_message_model
+from sla.config import load_supervisor_config
 from sla.domain.activity_summary import (
     format_activity_summary,
     freeze_activity_summary,
@@ -31,11 +30,7 @@ from sla.domain.commit_message_policy import (
 )
 from sla.domain.repositories.session_repository import SessionRepository
 from sla.infrastructure.session_store import (
-    read_latest_worktree_session_from_conversation_log,
-    read_latest_session_id_from_conversation_log,
-    read_latest_session_ref_from_conversation_log,
     resolve_conversation_log_path,
-    resolve_resume_session_data_path,
     resolve_resume_session_id,
     write_conversation_log,
 )
@@ -48,7 +43,7 @@ from sla.infrastructure.git_service import GitService
 from sla.infrastructure.prompts.prompts import MAIN_AGENT_SYSTEM_PROMPT
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.utils.chat_result import extract_visible_text
-from sla.utils.token_usage import format_token_usage, summarize_token_usage
+from sla.utils.token_usage import format_token_usage
 _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
 LOGGER = logging.getLogger(__name__)

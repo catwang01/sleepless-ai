@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from sla.config import resolve_commit_message_model
 from sla.infrastructure.session_manager import SessionManager
 from sla.presentation.tui import prompts as tui_prompts
 
@@ -20,9 +21,7 @@ def _load_module():
 
 
 def test_resolve_commit_message_model_prefers_models_when_model_missing() -> None:
-    module = _load_module()
-
-    selected = module._resolve_commit_message_model(
+    selected = resolve_commit_message_model(
         manager_model=None,
         manager_models=["provider-a-model", "provider-b-model"],
     )

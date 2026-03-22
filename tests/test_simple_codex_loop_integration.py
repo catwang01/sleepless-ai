@@ -9,6 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from sla.infrastructure.session_store import (
+    read_latest_session_ref_from_conversation_log,
+    read_latest_worktree_session_from_conversation_log,
+    resolve_resume_session_data_path,
+)
 from sla.infrastructure.session_store import resolve_session_data_path
 from sla.presentation.tui import viewer as tui_viewer
 
@@ -281,7 +286,7 @@ def test_read_latest_session_ref_from_conversation_log_reads_id_and_init_time(tm
         encoding="utf-8",
     )
 
-    ref = module.read_latest_session_ref_from_conversation_log(conversation_path)
+    ref = read_latest_session_ref_from_conversation_log(conversation_path)
 
     assert ref == {
         "id": "sess_top_level_001",
@@ -303,7 +308,7 @@ def test_read_latest_session_ref_from_conversation_log_falls_back_to_created_at(
         encoding="utf-8",
     )
 
-    ref = module.read_latest_session_ref_from_conversation_log(conversation_path)
+    ref = read_latest_session_ref_from_conversation_log(conversation_path)
 
     assert ref == {
         "id": "sess_top_level_001",
@@ -328,7 +333,7 @@ def test_read_latest_session_ref_from_conversation_log_returns_none_for_invalid_
         encoding="utf-8",
     )
 
-    ref = module.read_latest_session_ref_from_conversation_log(conversation_path)
+    ref = read_latest_session_ref_from_conversation_log(conversation_path)
 
     assert ref is None
 
@@ -349,7 +354,7 @@ def test_read_latest_worktree_session_from_conversation_log_reads_top_level_fiel
         encoding="utf-8",
     )
 
-    worktree = module.read_latest_worktree_session_from_conversation_log(conversation_path)
+    worktree = read_latest_worktree_session_from_conversation_log(conversation_path)
 
     assert worktree == {
         "path": "/tmp/worktree-1",
@@ -384,7 +389,7 @@ def test_read_latest_worktree_session_from_conversation_log_prefers_system_state
         encoding="utf-8",
     )
 
-    worktree = module.read_latest_worktree_session_from_conversation_log(conversation_path)
+    worktree = read_latest_worktree_session_from_conversation_log(conversation_path)
 
     assert worktree == {
         "path": "/tmp/worktree-system",
@@ -412,7 +417,7 @@ def test_read_latest_worktree_session_from_conversation_log_falls_back_to_sessio
         encoding="utf-8",
     )
 
-    worktree = module.read_latest_worktree_session_from_conversation_log(conversation_path)
+    worktree = read_latest_worktree_session_from_conversation_log(conversation_path)
 
     assert worktree == {
         "path": "/tmp/worktree-2",
@@ -457,7 +462,7 @@ def test_resolve_resume_session_data_path_locates_existing_code_file(tmp_path: P
     code_file = tmp_path / "sess_top_level_001_2026-03-22-12-30.dat"
     code_file.write_text("print('ok')\n", encoding="utf-8")
 
-    resolved = module.resolve_resume_session_data_path(
+    resolved = resolve_resume_session_data_path(
         str(conversation_path),
         storage_dir=tmp_path,
     )
@@ -480,7 +485,7 @@ def test_resolve_resume_session_data_path_returns_none_when_code_file_missing(tm
         encoding="utf-8",
     )
 
-    resolved = module.resolve_resume_session_data_path(
+    resolved = resolve_resume_session_data_path(
         str(conversation_path),
         storage_dir=tmp_path,
     )
@@ -523,8 +528,8 @@ def test_resolve_resume_session_data_path_keeps_sessions_isolated(tmp_path: Path
     file_a.write_text("A", encoding="utf-8")
     file_b.write_text("B", encoding="utf-8")
 
-    resolved_a = module.resolve_resume_session_data_path(str(session_a_log), storage_dir=storage_dir)
-    resolved_b = module.resolve_resume_session_data_path(str(session_b_log), storage_dir=storage_dir)
+    resolved_a = resolve_resume_session_data_path(str(session_a_log), storage_dir=storage_dir)
+    resolved_b = resolve_resume_session_data_path(str(session_b_log), storage_dir=storage_dir)
 
     assert resolved_a == file_a.resolve()
     assert resolved_b == file_b.resolve()
