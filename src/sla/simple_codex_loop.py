@@ -17,10 +17,8 @@ from openai import OpenAI
 
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
-from sla.presentation.tui import prompts as tui_prompts
-from sla.presentation.tui import viewer as tui_viewer
-from sla.presentation.tui.input import append_prompt_history, clear_prompt_statusline, prompt_input, set_prompt_statusline
-from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY
+from sla.presentation.tui.input import append_prompt_history, clear_prompt_statusline, set_prompt_statusline
+from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_next_task_after_done, prompt_task
 from sla.presentation.tui.viewer import serve_conversation_ui
 from sla.services import main_agent_loop
 from sla.services import CodexService, GitService, Session, SessionManager, chat_with_json_extraction
@@ -46,13 +44,6 @@ TOKEN_USAGE_ALIASES = {
 _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
 LOGGER = logging.getLogger(__name__)
-
-
-# Keep module-level compatibility for tests and existing call sites.
-resolve_ui_dist_dir = tui_viewer.resolve_ui_dist_dir
-resolve_conversation_ui_response = tui_viewer.resolve_conversation_ui_response
-create_conversation_handler = tui_viewer.create_conversation_handler
-_rounds_from_session_entries = tui_viewer._rounds_from_session_entries
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -135,24 +126,6 @@ def _format_activity_summary(summary: dict[str, Any]) -> str:
         f"搜索 {summary['search_count']} 次, "
         f"命令 {summary['command_count']} 条"
     )
-
-
-def prompt_task() -> str | None:
-    original = tui_prompts.prompt_input
-    tui_prompts.prompt_input = prompt_input
-    try:
-        return tui_prompts.prompt_task()
-    finally:
-        tui_prompts.prompt_input = original
-
-
-def prompt_next_task_after_done() -> str | None:
-    original = tui_prompts.prompt_input
-    tui_prompts.prompt_input = prompt_input
-    try:
-        return tui_prompts.prompt_next_task_after_done()
-    finally:
-        tui_prompts.prompt_input = original
 
 
 def run_codex_exec(
@@ -902,12 +875,6 @@ def write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-# Re-export helpers migrated into services.main_agent_loop.
-judge_next_step = main_agent_loop.judge_next_step
-main_agent_prepare_task = main_agent_loop.main_agent_prepare_task
-build_round_messages = main_agent_loop.build_round_messages
-
-
 def _resolve_commit_message_model(manager_model: str | None, manager_models: list[str] | None) -> str:
     if isinstance(manager_model, str) and manager_model.strip():
         return manager_model.strip()
@@ -1029,8 +996,8 @@ def _run_loop(args: argparse.Namespace) -> int:
         format_activity_summary=_format_activity_summary,
         format_token_usage=format_token_usage,
         main_agent_system_prompt=MAIN_AGENT_SYSTEM_PROMPT,
-        judge_next_step=judge_next_step,
-        build_round_messages=build_round_messages,
+        judge_next_step=main_agent_loop.judge_next_step,
+        build_round_messages=main_agent_loop.build_round_messages,
         prompt_next_task_after_done=prompt_next_task_after_done,
         resolve_conversation_log_path=resolve_conversation_log_path,
         write_conversation_log=write_conversation_log,

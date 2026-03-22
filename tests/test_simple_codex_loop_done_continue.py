@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from sla.presentation.tui import prompts as tui_prompts
+
 
 def _load_module():
     module_path = Path(__file__).resolve().parents[1] / "src" / "sla" / "simple_codex_loop.py"
@@ -35,7 +37,7 @@ def test_prompt_next_task_after_done_uses_manager_prompt(monkeypatch) -> None:
         captured.append((prompt_text, profile))
         return "new task"
 
-    monkeypatch.setattr(module, "prompt_input", _fake_prompt_input)
+    monkeypatch.setattr(tui_prompts, "prompt_input", _fake_prompt_input)
 
     value = module.prompt_next_task_after_done()
 
@@ -77,7 +79,7 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
 
     def _fake_run_codex_exec(**kwargs):
         dispatched_tasks.append(kwargs["task"])
@@ -95,7 +97,7 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
         }
 
     monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
 
@@ -150,7 +152,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
     monkeypatch.setattr(module, "append_prompt_history", lambda profile, entry: history_entries.append((profile, entry)))
 
     def _fake_run_codex_exec(**kwargs):
@@ -169,7 +171,7 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
         }
 
     monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
 
@@ -215,7 +217,7 @@ def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Pat
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
 
     def _fake_run_codex_exec(**kwargs):
         seen_resume_values.append(kwargs.get("resume_session_id"))
@@ -231,7 +233,7 @@ def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Pat
         }
 
     monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
 
@@ -273,7 +275,7 @@ def test_main_prints_resume_commands_on_exit(monkeypatch, tmp_path: Path, capsys
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
     monkeypatch.setattr(
         module,
         "run_codex_exec",
@@ -288,7 +290,7 @@ def test_main_prints_resume_commands_on_exit(monkeypatch, tmp_path: Path, capsys
             "command": ["codex", "exec"],
         },
     )
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
     monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
@@ -328,7 +330,7 @@ def test_resume_command_prints_resume_commands_on_exit(monkeypatch, tmp_path: Pa
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
 
     def _fake_run_codex_exec(**kwargs):
         seen_resume_values.append(kwargs.get("resume_session_id"))
@@ -344,7 +346,7 @@ def test_resume_command_prints_resume_commands_on_exit(monkeypatch, tmp_path: Pa
         }
 
     monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
     monkeypatch.setattr(
@@ -390,7 +392,7 @@ def test_conversation_log_path_always_uses_sla_session_id(monkeypatch, tmp_path:
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
     monkeypatch.setattr(
         module,
         "run_codex_exec",
@@ -405,7 +407,7 @@ def test_conversation_log_path_always_uses_sla_session_id(monkeypatch, tmp_path:
             "command": ["codex", "exec"],
         },
     )
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
 
     def _fake_resolve_conversation_log_path(path_text, rounds, session=None):
         if isinstance(session, dict):
@@ -456,7 +458,7 @@ def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
     monkeypatch.setattr(
         run_command_module.MainAgentLoop,
         "explain_user_message",
@@ -477,7 +479,7 @@ def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_
         }
 
     monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
 
@@ -523,7 +525,7 @@ def test_main_routes_judge_next_task_through_main_agent_before_codex(monkeypatch
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
     monkeypatch.setattr(
         run_command_module.MainAgentLoop,
         "explain_user_message",
@@ -544,7 +546,7 @@ def test_main_routes_judge_next_task_through_main_agent_before_codex(monkeypatch
         }
 
     monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
 
@@ -584,7 +586,7 @@ def test_main_does_not_auto_merge_when_judge_allows_merge(monkeypatch, tmp_path:
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
 
     monkeypatch.setattr(
         module,
@@ -601,7 +603,7 @@ def test_main_does_not_auto_merge_when_judge_allows_merge(monkeypatch, tmp_path:
             "worktree_session": {"path": str(tmp_path / ".sla/worktrees" / "loop-1"), "branch": "codex-loop-1"},
         },
     )
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
     monkeypatch.setattr(
@@ -645,7 +647,7 @@ def test_main_merges_worktree_when_user_inputs_merge_command(monkeypatch, tmp_pa
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
-    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
 
     monkeypatch.setattr(
         module,
@@ -662,7 +664,7 @@ def test_main_merges_worktree_when_user_inputs_merge_command(monkeypatch, tmp_pa
             "worktree_session": {"path": str(tmp_path / ".sla/worktrees" / "loop-1"), "branch": "codex-loop-1"},
         },
     )
-    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
     monkeypatch.setattr(
@@ -691,7 +693,7 @@ def test_build_round_messages_appends_judge_user_prompt() -> None:
         "user_prompt": "Judge says continue with step 2.",
     }
 
-    messages = module.build_round_messages("task 1", codex_result, decision)
+    messages = module.main_agent_loop.build_round_messages("task 1", codex_result, decision)
 
     assert messages[-1] == {"role": "judge", "content": "Judge says continue with step 2."}
 
@@ -699,7 +701,7 @@ def test_build_round_messages_appends_judge_user_prompt() -> None:
 def test_judge_next_step_fallback_contains_user_prompt() -> None:
     module = _load_module()
 
-    decision = module.judge_next_step(
+    decision = module.main_agent_loop.judge_next_step(
         client=object(),
         judge_model="gpt-5.4-mini",
         goal="goal",
@@ -732,7 +734,7 @@ def test_main_agent_prepare_task_uses_model_history() -> None:
 
         chat = _Chat()
 
-    result = module.main_agent_prepare_task(
+    result = module.main_agent_loop.main_agent_prepare_task(
         client=_FakeClient(),
         manager_model="gpt-5.4-mini",
         user_task="raw task",
@@ -783,7 +785,7 @@ def test_judge_next_step_uses_model_history() -> None:
 
         chat = _Chat()
 
-    decision = module.judge_next_step(
+    decision = module.main_agent_loop.judge_next_step(
         client=_FakeClient(),
         judge_model="gpt-5.4-mini",
         goal="goal",

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from sla.presentation.tui import viewer as tui_viewer
+
 
 def _load_module():
     module_path = Path(__file__).resolve().parents[1] / "src" / "sla" / "simple_codex_loop.py"
@@ -40,7 +42,7 @@ def test_conversation_ui_serves_api_and_static_assets(tmp_path: Path) -> None:
     (dist_dir / "index.html").write_text("<html><body><div id='root'></div></body></html>", encoding="utf-8")
     (assets_dir / "app.js").write_text("console.log('ok');", encoding="utf-8")
 
-    status, content_type, body = module.resolve_conversation_ui_response(
+    status, content_type, body = tui_viewer.resolve_conversation_ui_response(
         request_path="/api/conversation",
         conversation_path=conversation_path,
         ui_dist_dir=dist_dir,
@@ -50,7 +52,7 @@ def test_conversation_ui_serves_api_and_static_assets(tmp_path: Path) -> None:
     payload = json.loads(body.decode("utf-8"))
     assert payload["goal"] == "ship feature"
 
-    status, _, body = module.resolve_conversation_ui_response(
+    status, _, body = tui_viewer.resolve_conversation_ui_response(
         request_path="/",
         conversation_path=conversation_path,
         ui_dist_dir=dist_dir,
@@ -58,7 +60,7 @@ def test_conversation_ui_serves_api_and_static_assets(tmp_path: Path) -> None:
     assert status == 200
     assert "<div id='root'></div>" in body.decode("utf-8")
 
-    status, _, body = module.resolve_conversation_ui_response(
+    status, _, body = tui_viewer.resolve_conversation_ui_response(
         request_path="/assets/app.js",
         conversation_path=conversation_path,
         ui_dist_dir=dist_dir,
@@ -66,7 +68,7 @@ def test_conversation_ui_serves_api_and_static_assets(tmp_path: Path) -> None:
     assert status == 200
     assert "console.log('ok');" in body.decode("utf-8")
 
-    status, _, body = module.resolve_conversation_ui_response(
+    status, _, body = tui_viewer.resolve_conversation_ui_response(
         request_path="/rounds/1",
         conversation_path=conversation_path,
         ui_dist_dir=dist_dir,
