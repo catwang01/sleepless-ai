@@ -10,9 +10,13 @@ from uuid import uuid4
 from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentEvent, RenderToAgentEventType
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
+from sla.prompts.prompt_loader import PromptLoader
 from sla.prompts.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.utils.chat_result import extract_visible_text
+
+
+_PROMPT_LOADER = PromptLoader()
 
 
 def _build_subagent_execution_spec(*, goal: str, task: str) -> str:
@@ -23,24 +27,10 @@ def _build_subagent_execution_spec(*, goal: str, task: str) -> str:
     if not normalized_task:
         normalized_task = normalized_goal
 
-    return "\n".join(
-        [
-            "Execution Spec",
-            f"Goal: {normalized_goal}",
-            f"Task: {normalized_task}",
-            "Constraints:",
-            "- Preserve explicit user constraints and existing project conventions.",
-            "- If details are missing, proceed with the safest minimal assumption and record it.",
-            "Acceptance Criteria:",
-            "- Implement the requested behavior end-to-end.",
-            "- Add or update automated tests for changed behavior.",
-            "- Run relevant validation commands and report outcomes.",
-            "Final Response Format:",
-            "- Summary of what was changed",
-            "- Files changed",
-            "- Tests and command results",
-            "- Remaining risks or follow-up work",
-        ]
+    return _PROMPT_LOADER.load_prompt(
+        "subagent_execution_spec",
+        goal=normalized_goal,
+        task=normalized_task,
     )
 
 

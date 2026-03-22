@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from sla.prompts.prompt_loader import PromptLoader
 from sla.prompts.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 
 
@@ -12,3 +13,13 @@ def test_prompts_are_loaded_from_markdown_files() -> None:
 
     assert JUDGE_SYSTEM_PROMPT == judge_prompt
     assert MAIN_AGENT_SYSTEM_PROMPT == main_prompt
+
+
+def test_subagent_execution_spec_prompt_template_is_loadable() -> None:
+    loader = PromptLoader()
+
+    rendered = loader.load_prompt("subagent_execution_spec", goal="g", task="t")
+
+    assert rendered.startswith("Execution Spec\n")
+    assert "Goal: g" in rendered
+    assert "Task: t" in rendered

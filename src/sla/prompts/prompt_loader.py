@@ -17,18 +17,18 @@ class PromptLoader:
             raise ValueError("prompt_name must be a non-empty string")
 
         filename = normalized_name if normalized_name.endswith(".md") else f"{normalized_name}.md"
-        if filename in self._cache:
-            return self._cache[filename]
+        content = self._cache.get(filename)
+        if content is None:
+            path = self.prompts_dir / filename
+            if not path.exists() or not path.is_file():
+                raise FileNotFoundError(f"Prompt file not found: {path}")
 
-        path = self.prompts_dir / filename
-        if not path.exists() or not path.is_file():
-            raise FileNotFoundError(f"Prompt file not found: {path}")
+            content = path.read_text(encoding="utf-8").strip()
+            if not content:
+                raise ValueError(f"Prompt file is empty: {path}")
 
-        content = path.read_text(encoding="utf-8").strip()
-        if not content:
-            raise ValueError(f"Prompt file is empty: {path}")
+            self._cache[filename] = content
 
-        self._cache[filename] = content
         if not format_kwargs:
             return content
 

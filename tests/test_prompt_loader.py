@@ -69,3 +69,16 @@ def test_prompt_loader_raises_for_missing_format_variable(tmp_path: Path) -> Non
 
     with pytest.raises(ValueError, match="Missing prompt format key"):
         loader.load_prompt("worker_warmup_prompt", unknown="1")
+
+
+def test_prompt_loader_formats_with_cache_hit(tmp_path: Path) -> None:
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    (prompts_dir / "templated.md").write_text("Goal: {goal}", encoding="utf-8")
+    loader = PromptLoader(prompts_dir=prompts_dir)
+
+    first = loader.load_prompt("templated", goal="A")
+    second = loader.load_prompt("templated", goal="B")
+
+    assert first == "Goal: A"
+    assert second == "Goal: B"
