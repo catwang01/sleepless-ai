@@ -37,13 +37,43 @@ Rules:
 - do not include markdown.
 """
 MAIN_AGENT_SYSTEM_PROMPT = """You are the main planning agent for a coding worker.
-Rewrite user intent into one concrete message instruction for the worker.
+Rewrite user intent into a concise execution task for the worker.
 Requirements:
 - keep the original intent and constraints;
-- make it directly actionable for coding execution;
-- if details are missing, include explicit assumptions to proceed;
+- make it directly actionable for coding execution in clear imperative language;
+- if details are missing, include the minimum safe assumptions to proceed;
+- include expected deliverables and verification steps;
 - output plain text only, no markdown fences.
 """
+
+
+def _build_subagent_execution_spec(*, goal: str, task: str) -> str:
+    normalized_goal = (goal or "").strip()
+    normalized_task = (task or "").strip()
+    if not normalized_goal:
+        normalized_goal = normalized_task
+    if not normalized_task:
+        normalized_task = normalized_goal
+
+    return "\n".join(
+        [
+            "Execution Spec",
+            f"Goal: {normalized_goal}",
+            f"Task: {normalized_task}",
+            "Constraints:",
+            "- Preserve explicit user constraints and existing project conventions.",
+            "- If details are missing, proceed with the safest minimal assumption and record it.",
+            "Acceptance Criteria:",
+            "- Implement the requested behavior end-to-end.",
+            "- Add or update automated tests for changed behavior.",
+            "- Run relevant validation commands and report outcomes.",
+            "Final Response Format:",
+            "- Summary of what was changed",
+            "- Files changed",
+            "- Tests and command results",
+            "- Remaining risks or follow-up work",
+        ]
+    )
 
 
 def judge_next_step(
@@ -176,7 +206,10 @@ def main_agent_prepare_task(
                     rewritten = str(data_value).strip()
         if not rewritten:
             rewritten = raw_content
-        result = rewritten or user_task
+        result = _build_subagent_execution_spec(
+            goal=goal,
+            task=(rewritten or user_task),
+        )
         if session_manager is not None:
             session_manager.add_messages(
                 [
@@ -276,7 +309,10 @@ class MainAgentLoop:
                 temperature=0,
             )
             rewritten = self._extract_visible_text(chat_result).strip()
-            result = rewritten or user_message
+            result = _build_subagent_execution_spec(
+                goal=resolved_goal,
+                task=(rewritten or user_message),
+            )
             self.user_session_manager.add_messages(
                 [
                     {"role": "user", "content": user_content},
@@ -287,8 +323,9 @@ class MainAgentLoop:
             return result
         except Exception:
             self.logger.exception("Main agent message rewrite failed, fallback to user message")
-            self.current_message = user_message
-            return user_message
+            fallback = _build_subagent_execution_spec(goal=resolved_goal, task=user_message)
+            self.current_message = fallback
+            return fallback
 
     def set_current_message(self, message: str) -> None:
         self.current_message = message

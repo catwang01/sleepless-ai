@@ -106,7 +106,9 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     exit_code = module.main()
 
     assert exit_code == 0
-    assert dispatched_tasks == ["initial task", "follow-up task"]
+    assert len(dispatched_tasks) == 2
+    assert "Task: initial task" in dispatched_tasks[0]
+    assert "Task: follow-up task" in dispatched_tasks[1]
     assert seen_resume_values == [None, "sess_123"]
     assert saved_payload["status"] == "done"
     assert "rounds" not in saved_payload
@@ -117,7 +119,7 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert saved_payload["sla_session_id"]
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"
-    assert saved_payload["session"]["entries"][0]["content"] == "initial task"
+    assert "Task: initial task" in saved_payload["session"]["entries"][0]["content"]
     assert saved_payload["session"]["entries"][2]["content"] == "ok"
     assert saved_payload["session"]["entries"][2]["nested_dialogues"][0]["role"] == "user"
     assert saved_payload["session"]["metadata"]["round_count"] == 2
@@ -180,14 +182,16 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     exit_code = module.main()
 
     assert exit_code == 0
-    assert dispatched_tasks == ["initial task", "retry task"]
+    assert len(dispatched_tasks) == 2
+    assert "Task: initial task" in dispatched_tasks[0]
+    assert "Task: retry task" in dispatched_tasks[1]
     assert history_entries == [("task", module.TASK_CANCELLED_HISTORY_ENTRY)]
     assert saved_payload["status"] == "done"
     assert "rounds" not in saved_payload
     assert saved_payload["codex_token_usage_total"] == {"input_tokens": 8, "output_tokens": 3, "total_tokens": 11}
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"
-    assert saved_payload["session"]["entries"][0]["content"] == "retry task"
+    assert "Task: retry task" in saved_payload["session"]["entries"][0]["content"]
 
 
 def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Path) -> None:
@@ -743,7 +747,10 @@ def test_main_agent_prepare_task_uses_model_history() -> None:
         session_limit=2,
     )
 
-    assert result == "rewritten task"
+    assert result.startswith("Execution Spec\n")
+    assert "Goal: goal" in result
+    assert "Task: rewritten task" in result
+    assert "Acceptance Criteria:" in result
     sent_messages = captured["messages"]
     assert isinstance(sent_messages, list)
     assert sent_messages[0]["role"] == "system"
@@ -754,7 +761,7 @@ def test_main_agent_prepare_task_uses_model_history() -> None:
     ]
     assert history.get_recent(2) == [
         {"role": "user", "content": '{"goal": "goal", "user_task": "raw task"}'},
-        {"role": "assistant", "content": "rewritten task"},
+        {"role": "assistant", "content": result},
     ]
 
 
