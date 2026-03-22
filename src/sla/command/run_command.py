@@ -17,7 +17,6 @@ class RunLoopDeps(BaseModel):
 
     load_supervisor_config: Any
     openai_client_factory: Any
-    resolve_commit_message_model: Any
     resolve_resume_session_id: Any
     prompt_task: Any
     run_codex_exec: Any
@@ -126,7 +125,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     runtime = RuntimeConfig.from_config_and_args(
         config=config,
         args=args,
-        resolve_commit_message_model=deps.resolve_commit_message_model,
     )
 
     if not runtime.api_key:

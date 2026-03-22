@@ -986,7 +986,6 @@ def _run_loop(args: argparse.Namespace) -> int:
     deps = RunLoopDeps(
         load_supervisor_config=load_supervisor_config,
         openai_client_factory=OpenAI,
-        resolve_commit_message_model=_resolve_commit_message_model,
         resolve_resume_session_id=resolve_resume_session_id,
         prompt_task=prompt_task,
         run_codex_exec=run_codex_exec,

@@ -34,12 +34,20 @@ class RuntimeConfig(BaseModel):
     ui_dist_dir: Path | None
 
     @classmethod
+    def resolve_commit_message_model(cls, manager_model: str | None, manager_models: list[str] | None) -> str:
+        if isinstance(manager_model, str) and manager_model.strip():
+            return manager_model.strip()
+        for model in manager_models or []:
+            if isinstance(model, str) and model.strip():
+                return model.strip()
+        return "gpt-5.4-mini"
+
+    @classmethod
     def from_config_and_args(
         cls,
         *,
         config: Any,
         args: Any,
-        resolve_commit_message_model: Any,
     ) -> RuntimeConfig:
         manager_models = [m for m in (config.manager.models or []) if m]
         manager_model = (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
@@ -60,7 +68,7 @@ class RuntimeConfig(BaseModel):
             clear_proxy_env=clear_proxy_env,
             manager_model=manager_model,
             judge_model=judge_model,
-            commit_message_model=resolve_commit_message_model(config.manager.model, manager_models),
+            commit_message_model=cls.resolve_commit_message_model(config.manager.model, manager_models),
             base_url=base_url,
             api_key=api_key,
             max_rounds=args.max_rounds,
@@ -73,4 +81,3 @@ class RuntimeConfig(BaseModel):
             ui_port=int(args.ui_port),
             ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
         )
-
