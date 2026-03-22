@@ -575,10 +575,8 @@ class AgentLoopRunner:
                                     "task": current_message,
                                     "reason": str(decision.get("reason") or "task_completed"),
                                 }
-                                if runtime.notifications_toast:
-                                    self.emit_event("notification_toast", notification_payload)
-                                if runtime.notifications_desktop:
-                                    self.emit_event("notification_desktop", notification_payload)
+                                self.emit_event("notification_toast", notification_payload)
+                                self.emit_event("notification_desktop", notification_payload)
                             if judge_user_prompt:
                                 self.emit_event("judge_user_prompt", {"prompt": judge_user_prompt})
                             while True:
