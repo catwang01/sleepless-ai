@@ -675,6 +675,82 @@ def test_auto_resolve_falls_back_to_default_side_when_stage_content_missing(monk
     assert log[0]["reason"] == "phase_default"
 
 
+def test_ai_choose_conflict_resolution_returns_none_without_api_key(monkeypatch) -> None:
+    module = _load_module()
+    monkeypatch.delenv("SLA_CONFLICT_RESOLVER_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    decision = module._ai_choose_conflict_resolution(
+        "src/g.py",
+        phase="merge",
+        default_side="ours",
+        base="x=1\n",
+        ours="x=2\n",
+        theirs="x=3\n",
+    )
+
+    assert decision is None
+
+
+def test_ai_choose_conflict_resolution_parses_checkout_response(monkeypatch) -> None:
+    module = _load_module()
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(module, "OpenAI", lambda api_key, base_url=None: object())  # noqa: ARG005
+    monkeypatch.setattr(
+        module,
+        "chat_with_json_extraction",
+        lambda **kwargs: {"data": {"strategy": "checkout", "side": "theirs", "reason": "ai"}},  # noqa: ARG005
+    )
+
+    decision = module._ai_choose_conflict_resolution(
+        "src/h.py",
+        phase="merge",
+        default_side="ours",
+        base="x=1\n",
+        ours="x=2\n",
+        theirs="x=3\n",
+    )
+
+    assert decision == {
+        "strategy": "checkout",
+        "side": "theirs",
+        "reason": "ai_checkout_theirs",
+        "phase": "merge",
+    }
+
+
+def test_choose_conflict_resolution_prefers_ai_decision(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        if cmd[:2] == ["git", "show"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="same\n", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        module,
+        "_ai_choose_conflict_resolution",
+        lambda path, phase, default_side, base, ours, theirs: {  # noqa: ARG005
+            "strategy": "checkout",
+            "side": "theirs",
+            "reason": "ai_checkout_theirs",
+            "phase": "merge",
+        },
+    )
+
+    decision = module._choose_conflict_resolution(
+        tmp_path,
+        "src/i.py",
+        default_side="ours",
+        phase="merge",
+    )
+
+    assert decision["side"] == "theirs"
+    assert decision["reason"] == "ai_checkout_theirs"
+
+
 def test_continue_rebase_with_conflict_resolution_handles_multiple_rounds(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     state = {"diff_calls": 0, "continue_calls": 0}

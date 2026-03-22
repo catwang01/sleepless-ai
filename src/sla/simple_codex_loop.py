@@ -5,6 +5,7 @@ import argparse
 import ast
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -339,6 +340,100 @@ def _deep_merge_json_conflict(base: str, ours: str, theirs: str, *, preferred_si
     return f"{json.dumps(merged, indent=2, sort_keys=True, ensure_ascii=False)}\n"
 
 
+def _ai_choose_conflict_resolution(
+    path: str,
+    *,
+    phase: str,
+    default_side: str,
+    base: str | None,
+    ours: str | None,
+    theirs: str | None,
+) -> dict[str, str] | None:
+    api_key = os.getenv("SLA_CONFLICT_RESOLVER_API_KEY") or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        return None
+
+    base_url = os.getenv("SLA_CONFLICT_RESOLVER_BASE_URL") or os.getenv("OPENAI_BASE_URL") or None
+    model = os.getenv("SLA_CONFLICT_RESOLVER_MODEL") or "gpt-5.4-mini"
+
+    # Keep payload bounded to reduce latency and token cost.
+    max_chars = 12000
+    base_text = (base or "")[:max_chars]
+    ours_text = (ours or "")[:max_chars]
+    theirs_text = (theirs or "")[:max_chars]
+    prompt_payload = {
+        "path": path,
+        "phase": phase,
+        "default_side": default_side,
+        "base": base_text,
+        "ours": ours_text,
+        "theirs": theirs_text,
+    }
+
+    client = OpenAI(api_key=api_key, base_url=base_url)
+    try:
+        chat_result = chat_with_json_extraction(
+            client=client,
+            model=model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a merge conflict resolver. Analyze base/ours/theirs and return one strict JSON object. "
+                        "Allowed strategy values: checkout or write_merged_content or defer. "
+                        "For checkout, set side to ours or theirs. "
+                        "For write_merged_content, provide merged_content. "
+                        "If uncertain, return strategy=defer."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(prompt_payload, ensure_ascii=False),
+                },
+            ],
+            temperature=0,
+        )
+    except Exception:  # noqa: BLE001 - best effort AI guidance
+        LOGGER.exception("AI conflict resolution failed for %s", path)
+        return None
+
+    payload = chat_result.get("data")
+    if not isinstance(payload, dict):
+        text = extract_visible_text(chat_result)
+        try:
+            parsed = json.loads(text)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+        if isinstance(parsed, dict):
+            payload = parsed
+    if not isinstance(payload, dict):
+        return None
+
+    strategy = payload.get("strategy")
+    if strategy == "checkout":
+        side = payload.get("side")
+        if side in {"ours", "theirs"}:
+            return {
+                "strategy": "checkout",
+                "side": side,
+                "reason": f"ai_checkout_{side}",
+                "phase": phase,
+            }
+        return None
+    if strategy == "write_merged_content":
+        merged_content = payload.get("merged_content")
+        if isinstance(merged_content, str) and merged_content:
+            return {
+                "strategy": "write_merged_content",
+                "content": merged_content,
+                "reason": "ai_merged_content",
+                "phase": phase,
+            }
+        return None
+
+    return None
+
+
 def _choose_conflict_resolution(
     repo_path: Path,
     path: str,
@@ -349,6 +444,17 @@ def _choose_conflict_resolution(
     base = _read_stage_file_content(repo_path, path, stage=1)
     ours = _read_stage_file_content(repo_path, path, stage=2)
     theirs = _read_stage_file_content(repo_path, path, stage=3)
+
+    ai_decision = _ai_choose_conflict_resolution(
+        path,
+        phase=phase,
+        default_side=default_side,
+        base=base,
+        ours=ours,
+        theirs=theirs,
+    )
+    if ai_decision is not None:
+        return ai_decision
 
     if base is not None and ours is not None and theirs is not None and Path(path).suffix.lower() == ".json":
         merged = _deep_merge_json_conflict(base, ours, theirs, preferred_side=default_side)
