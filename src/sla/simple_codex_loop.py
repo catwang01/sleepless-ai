@@ -28,7 +28,6 @@ from sla.domain.activity_summary import (
 )
 from sla.domain.commit_message_policy import (
     normalize_commit_message,
-    normalize_commit_message as _normalize_commit_message,
 )
 from sla.domain.repositories.session_repository import SessionRepository
 from sla.infrastructure.session_store import (
@@ -38,10 +37,8 @@ from sla.infrastructure.session_store import (
     resolve_conversation_log_path,
     resolve_resume_session_data_path,
     resolve_resume_session_id,
-    resolve_session_data_path,
     write_conversation_log,
 )
-from sla.infrastructure.session_manager import SessionManager
 from sla.presentation.tui.input import append_prompt_history, clear_prompt_statusline, set_prompt_statusline
 from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_next_task_after_done, prompt_task
 from sla.presentation.tui.viewer import serve_conversation_ui
