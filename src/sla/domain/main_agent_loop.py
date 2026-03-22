@@ -8,30 +8,11 @@ from typing import Any
 from uuid import uuid4
 
 from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentEvent, RenderToAgentEventType
-from sla.infrastructure.prompts.prompt_loader import PromptLoader
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
 from sla.infrastructure.prompts.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.utils.chat_result import extract_visible_text
-
-
-_PROMPT_LOADER = PromptLoader()
-
-
-def _build_subagent_execution_spec(*, goal: str, task: str) -> str:
-    normalized_goal = (goal or "").strip()
-    normalized_task = (task or "").strip()
-    if not normalized_goal:
-        normalized_goal = normalized_task
-    if not normalized_task:
-        normalized_task = normalized_goal
-
-    return _PROMPT_LOADER.load_prompt(
-        "subagent_execution_spec",
-        goal=normalized_goal,
-        task=normalized_task,
-    )
 
 
 def judge_next_step(
@@ -136,10 +117,7 @@ def main_agent_prepare_task(
             temperature=0,
         )
         rewritten = extract_visible_text(chat_result).strip()
-        result = _build_subagent_execution_spec(
-            goal=goal,
-            task=(rewritten or user_task),
-        )
+        result = rewritten or user_task
         if session_manager is not None:
             session_manager.add_messages(
                 [
@@ -220,10 +198,7 @@ class MainAgentLoop:
                 temperature=0,
             )
             rewritten = extract_visible_text(chat_result).strip()
-            result = _build_subagent_execution_spec(
-                goal=resolved_goal,
-                task=(rewritten or user_message),
-            )
+            result = rewritten or user_message
             self.user_session_manager.add_messages(
                 [
                     {"role": "user", "content": user_content},
@@ -234,7 +209,7 @@ class MainAgentLoop:
             return result
         except Exception:
             self.logger.exception("Main agent message rewrite failed, fallback to user message")
-            fallback = _build_subagent_execution_spec(goal=resolved_goal, task=user_message)
+            fallback = user_message
             self.current_message = fallback
             return fallback
 

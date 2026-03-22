@@ -30,10 +30,7 @@ def test_main_agent_loop_explain_user_message_tracks_goal_and_current_message(mo
 
     result = loop.explain_user_message(user_message="raw task", goal="goal")
 
-    assert result.startswith("Execution Spec\n")
-    assert "Goal: goal" in result
-    assert "Task: MAIN::rewritten" in result
-    assert "Acceptance Criteria:" in result
+    assert result == "MAIN::rewritten"
     assert loop.goal == "goal"
     assert loop.current_message == result
     assert session.get_recent(2) == [
@@ -73,31 +70,7 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
 
     assert loop.get_user_history() == [
         {"role": "user", "content": '{"goal": "goal", "user_message": "raw task"}'},
-        {
-            "role": "assistant",
-            "content": (
-                "Execution Spec\n"
-                "Goal: goal\n"
-                "Task: MAIN::task\n"
-                "Task Source:\n"
-                "- Derive tasks from the user's core goal by decomposing it into concrete, necessary, and deliverable steps.\n"
-                "- Add practical follow-up work based on best practices when it materially improves the requested outcome.\n"
-                "- Keep boundaries modular and dependency-aware so each task has a clear, single responsibility.\n"
-                "- Define explicit acceptance criteria and validation methods for each task.\n"
-                "Constraints:\n"
-                "- Preserve explicit user constraints and existing project conventions.\n"
-                "- If details are missing, proceed with the safest minimal assumption and record it.\n"
-                "Acceptance Criteria:\n"
-                "- Implement the requested behavior end-to-end.\n"
-                "- Add or update automated tests for changed behavior.\n"
-                "- Run relevant validation commands and report outcomes.\n"
-                "Final Response Format:\n"
-                "- Summary of what was changed\n"
-                "- Files changed\n"
-                "- Tests and command results\n"
-                "- Remaining risks or follow-up work"
-            ),
-        },
+        {"role": "assistant", "content": "MAIN::task"},
     ]
     assert loop.get_codex_history() == [
         {"role": "user", "content": "MAIN::task"},
