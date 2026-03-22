@@ -322,6 +322,14 @@ def test_merge_codex_worktree_merges_and_removes(monkeypatch, tmp_path: Path) ->
     def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
         cwd_path = Path(cwd) if cwd is not None else tmp_path
         calls.append((list(cmd), cwd_path))
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "main":
+            return subprocess.CompletedProcess(cmd, 0, stdout="main_sha\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "codex-loop-1":
+            return subprocess.CompletedProcess(cmd, 0, stdout="worktree_sha\n", stderr="")
+        if cmd[:2] == ["git", "rebase"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="rebased", stderr="")
         if cmd[:2] == ["git", "merge"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
         if cmd[:3] == ["git", "worktree", "remove"]:
@@ -336,10 +344,116 @@ def test_merge_codex_worktree_merges_and_removes(monkeypatch, tmp_path: Path) ->
     )
 
     assert result["merged"] is True
+    assert result["main_branch"] == "main"
+    assert result["rebase_conflicts"] == []
+    assert result["merge_conflicts"] == []
     assert [cmd for cmd, _cwd in calls] == [
-        ["git", "merge", "--no-ff", "--no-edit", "codex-loop-1"],
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        ["git", "rev-parse", "main"],
+        ["git", "rev-parse", "codex-loop-1"],
+        ["git", "rebase", "-X", "theirs", "codex-loop-1"],
+        ["git", "merge", "--no-ff", "--no-edit", "-X", "ours", "codex-loop-1"],
+        ["git", "rev-parse", "main"],
         ["git", "worktree", "remove", str(worktree_path), "--force"],
     ]
+
+
+def test_merge_codex_worktree_resolves_rebase_conflicts_preferring_main(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    worktree_path = tmp_path / ".sla/worktrees" / "loop-1"
+    worktree_path.mkdir(parents=True, exist_ok=True)
+    calls: list[list[str]] = []
+    state = {"rebase_attempt": 0, "diff_calls": 0}
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "main":
+            return subprocess.CompletedProcess(cmd, 0, stdout="main_sha\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "codex-loop-1":
+            return subprocess.CompletedProcess(cmd, 0, stdout="worktree_sha\n", stderr="")
+        if cmd[:2] == ["git", "rebase"] and cmd[2:4] == ["-X", "theirs"]:
+            state["rebase_attempt"] += 1
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="conflict")
+        if cmd[:2] == ["git", "diff"]:
+            state["diff_calls"] += 1
+            if state["diff_calls"] <= 2:
+                return subprocess.CompletedProcess(cmd, 0, stdout="src/a.py\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:3] == ["git", "checkout", "--theirs"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "add"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:4] == ["git", "-c", "core.editor=true", "rebase"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="continued", stderr="")
+        if cmd[:2] == ["git", "merge"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.merge_codex_worktree(
+        base_repo_path=tmp_path,
+        worktree_session={"path": str(worktree_path), "branch": "codex-loop-1"},
+    )
+
+    assert result["merged"] is True
+    assert result["rebase_conflicts"] == ["src/a.py"]
+    assert result["merge_conflicts"] == []
+    assert ["git", "checkout", "--theirs", "--", "src/a.py"] in calls
+
+
+def test_merge_codex_worktree_resolves_merge_conflicts_preferring_main(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    worktree_path = tmp_path / ".sla/worktrees" / "loop-1"
+    worktree_path.mkdir(parents=True, exist_ok=True)
+    calls: list[list[str]] = []
+    state = {"diff_calls": 0}
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "main":
+            return subprocess.CompletedProcess(cmd, 0, stdout="main_sha\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "codex-loop-1":
+            return subprocess.CompletedProcess(cmd, 0, stdout="worktree_sha\n", stderr="")
+        if cmd[:2] == ["git", "rebase"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="rebased", stderr="")
+        if cmd[:2] == ["git", "merge"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="merge conflict")
+        if cmd[:2] == ["git", "diff"]:
+            state["diff_calls"] += 1
+            if state["diff_calls"] == 1:
+                return subprocess.CompletedProcess(cmd, 0, stdout="src/b.py\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:3] == ["git", "checkout", "--ours"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "add"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "commit"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="merge commit", stderr="")
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.merge_codex_worktree(
+        base_repo_path=tmp_path,
+        worktree_session={"path": str(worktree_path), "branch": "codex-loop-1"},
+    )
+
+    assert result["merged"] is True
+    assert result["rebase_conflicts"] == []
+    assert result["merge_conflicts"] == ["src/b.py"]
+    assert ["git", "checkout", "--ours", "--", "src/b.py"] in calls
+    assert ["git", "commit", "--no-edit"] in calls
 
 
 def test_normalize_commit_message_rejects_placeholder_tokens() -> None:
