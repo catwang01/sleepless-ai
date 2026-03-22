@@ -165,7 +165,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     conversation_log_path = conversation_session.sync_conversation_log_path(
         path_text=args.conversation_log,
         resolve_conversation_log_path=deps.resolve_conversation_log_path,
-        session_id=active_session_id or sla_session_id,
+        session_id=sla_session_id,
     )
     conversation_session.flush()
     session_round_count = 0
@@ -343,7 +343,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     resolved_running_path = conversation_session.sync_conversation_log_path(
                         path_text=args.conversation_log,
                         resolve_conversation_log_path=deps.resolve_conversation_log_path,
-                        session_id=running_session_id or sla_session_id,
+                        session_id=sla_session_id,
                     )
                     if resolved_running_path != conversation_log_path:
                         conversation_log_path = resolved_running_path
@@ -420,7 +420,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     resolved_final_path = conversation_session.sync_conversation_log_path(
         path_text=args.conversation_log,
         resolve_conversation_log_path=deps.resolve_conversation_log_path,
-        session_id=latest_session_id or sla_session_id,
+        session_id=sla_session_id,
     )
     if resolved_final_path != conversation_log_path:
         conversation_log_path = resolved_final_path

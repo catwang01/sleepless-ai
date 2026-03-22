@@ -370,6 +370,71 @@ def test_resume_command_prints_resume_commands_on_exit(monkeypatch, tmp_path: Pa
     assert "sla resume --config dummy sess_789 --task \"<your task>\"" in output
 
 
+def test_conversation_log_path_always_uses_sla_session_id(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    prompts = iter(["task", "exit"])
+    decisions = iter([{"done": True, "next_task": "", "reason": "done"}])
+    saved_payload: dict[str, object] = {}
+    seen_path_session_ids: list[str | None] = []
+
+    proxy = SimpleNamespace(to_env=lambda: ({}, False))
+    cfg = SimpleNamespace(
+        workers=SimpleNamespace(
+            repo_path=str(tmp_path),
+            codex_bin="codex",
+            model=None,
+            skip_git_repo_check=False,
+            full_auto=False,
+            proxy=proxy,
+        ),
+        manager=SimpleNamespace(
+            models=[],
+            model="gpt-5.4-mini",
+            base_url=None,
+            api_key="test-key",
+            api_key_env=None,
+        ),
+    )
+
+    monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
+    monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
+    monkeypatch.setattr(module, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(
+        module,
+        "run_codex_exec",
+        lambda **_kwargs: {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "final_message": "ok",
+            "session_id": "sess_codex_123",
+            "session_id_missing": False,
+            "token_usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+            "command": ["codex", "exec"],
+        },
+    )
+    monkeypatch.setattr(module, "judge_next_step", lambda **_kwargs: next(decisions))
+
+    def _fake_resolve_conversation_log_path(path_text, rounds, session=None):
+        if isinstance(session, dict):
+            seen_path_session_ids.append(session.get("session_id"))
+        else:
+            seen_path_session_ids.append(None)
+        return tmp_path / "conversation.json"
+
+    monkeypatch.setattr(module, "resolve_conversation_log_path", _fake_resolve_conversation_log_path)
+    monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
+
+    exit_code = module.main()
+
+    assert exit_code == 0
+    assert isinstance(saved_payload.get("sla_session_id"), str)
+    assert saved_payload["sla_session_id"]
+    assert seen_path_session_ids
+    assert all(value == saved_payload["sla_session_id"] for value in seen_path_session_ids)
+
+
 def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     from sla.command import run_command as run_command_module
