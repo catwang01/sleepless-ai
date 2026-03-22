@@ -17,41 +17,15 @@ from openai import OpenAI
 
 from sla.command import RunLoopDeps, run_init_command, run_loop_command, run_resume_command
 from sla.config import load_supervisor_config
-from sla.presentation.tui.input import append_prompt_history, clear_prompt_statusline, set_prompt_statusline
-from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_next_task_after_done, prompt_task
-from sla.presentation.tui.viewer import (
-    _rounds_from_session_entries,
-    create_conversation_handler,
-    resolve_conversation_ui_response,
-    resolve_ui_dist_dir,
-    serve_conversation_ui,
-)
+from sla.presentation.tui import prompts as tui_prompts
+from sla.presentation.tui import viewer as tui_viewer
+from sla.presentation.tui.input import append_prompt_history, clear_prompt_statusline, prompt_input, set_prompt_statusline
+from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY
+from sla.presentation.tui.viewer import serve_conversation_ui
+from sla.services import main_agent_loop
 from sla.services import CodexService, GitService, Session, SessionManager, chat_with_json_extraction
 
 
-JUDGE_SYSTEM_PROMPT = """You are a strict reviewer for a coding worker.
-You receive:
-1) the original goal
-2) the latest worker message
-3) the latest worker output
-
-Decide whether the worker should continue.
-Return JSON only:
-{
-  "done": boolean,
-  "next_task": string,
-  "reason": string,
-  "allow_merge": boolean,
-  "user_prompt": string
-}
-
-Rules:
-- done=true only when the goal is achieved with no meaningful next action.
-- if done=false, next_message must be concrete and actionable.
-- allow_merge=true only when the message goal is completely finished and it is safe and desired to merge worktree changes now.
-- user_prompt is a concise natural-language message intended to be shown to the end user.
-- do not include markdown.
-"""
 MAIN_AGENT_SYSTEM_PROMPT = """You are the main planning agent for a coding worker.
 Rewrite user intent into one concrete message instruction for the worker.
 Requirements:
@@ -72,6 +46,13 @@ TOKEN_USAGE_ALIASES = {
 _GIT_SERVICE = GitService(subprocess_module=subprocess)
 _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
 LOGGER = logging.getLogger(__name__)
+
+
+# Keep module-level compatibility for tests and existing call sites.
+resolve_ui_dist_dir = tui_viewer.resolve_ui_dist_dir
+resolve_conversation_ui_response = tui_viewer.resolve_conversation_ui_response
+create_conversation_handler = tui_viewer.create_conversation_handler
+_rounds_from_session_entries = tui_viewer._rounds_from_session_entries
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -154,6 +135,24 @@ def _format_activity_summary(summary: dict[str, Any]) -> str:
         f"搜索 {summary['search_count']} 次, "
         f"命令 {summary['command_count']} 条"
     )
+
+
+def prompt_task() -> str | None:
+    original = tui_prompts.prompt_input
+    tui_prompts.prompt_input = prompt_input
+    try:
+        return tui_prompts.prompt_task()
+    finally:
+        tui_prompts.prompt_input = original
+
+
+def prompt_next_task_after_done() -> str | None:
+    original = tui_prompts.prompt_input
+    tui_prompts.prompt_input = prompt_input
+    try:
+        return tui_prompts.prompt_next_task_after_done()
+    finally:
+        tui_prompts.prompt_input = original
 
 
 def run_codex_exec(
@@ -898,172 +897,15 @@ def resolve_resume_session_id(resume_value: str | None) -> str | None:
     return value
 
 
-def judge_next_step(
-    client: OpenAI,
-    judge_model: str,
-    goal: str,
-    last_task: str,
-    codex_result: dict[str, Any],
-    session_manager: SessionManager | None = None,
-    session_limit: int = 8,
-) -> dict[str, Any]:
-    user_payload = {
-        "goal": goal,
-        "last_task": last_task,
-        "codex_returncode": codex_result["returncode"],
-        "codex_final_message": codex_result["final_message"],
-        "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
-    }
-    user_content = json.dumps(user_payload, ensure_ascii=False)
-    messages = [{"role": "system", "content": JUDGE_SYSTEM_PROMPT}]
-    if session_manager is not None:
-        messages.extend(session_manager.get_recent(session_limit))
-    messages.append({"role": "user", "content": user_content})
-    try:
-        chat_result = chat_with_json_extraction(
-            client=client,
-            model=judge_model,
-            response_format={"type": "json_object"},
-            messages=messages,
-        )
-        resp = chat_result.get("response")
-        raw_content = (resp.choices[0].message.content or "").strip() if resp is not None else ""
-        content = ""
-        if isinstance(chat_result, dict):
-            text_value = chat_result.get("text")
-            if isinstance(text_value, str) and text_value.strip():
-                content = text_value.strip()
-            elif "data" in chat_result:
-                data_value = chat_result.get("data")
-                if isinstance(data_value, (dict, list)):
-                    content = json.dumps(data_value, ensure_ascii=False)
-                elif data_value is not None:
-                    content = str(data_value).strip()
-        if not content:
-            content = raw_content
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.exception("Judge request failed")
-        print(f"[Judge] request failed: {type(exc).__name__}: {exc}")
-        return {
-            "done": False,
-            "next_task": "Continue from previous result, fix any blocking errors, and report concrete progress.",
-            "reason": f"judge_request_failed: {exc}",
-            "allow_merge": False,
-            "user_prompt": "Judge request failed. Continue with concrete progress and report blockers.",
-        }
-
-    data: dict[str, Any]
-    try:
-        data = json.loads(content)
-    except json.JSONDecodeError:
-        # Try extracting a JSON object if model wrapped it with extra text.
-        start = content.find("{")
-        end = content.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            try:
-                data = json.loads(content[start : end + 1])
-            except json.JSONDecodeError:
-                data = {}
-        else:
-            data = {}
-
-    if not isinstance(data.get("done"), bool):
-        data["done"] = False
-    if not isinstance(data.get("next_task"), str):
-        data["next_task"] = "Continue from previous result, fix issues, and move toward finishing the original goal."
-    if not isinstance(data.get("reason"), str):
-        data["reason"] = "judge_returned_non_json_or_empty"
-    if not isinstance(data.get("allow_merge"), bool):
-        data["allow_merge"] = False
-    if not isinstance(data.get("user_prompt"), str) or not data["user_prompt"].strip():
-        if data["done"]:
-            data["user_prompt"] = "Task appears complete with no further meaningful action."
-        else:
-            data["user_prompt"] = f"Continue with next step: {data['next_task']}"
-    if session_manager is not None:
-        session_manager.add_messages(
-            [
-                {"role": "user", "content": user_content},
-                {"role": "assistant", "content": json.dumps(data, ensure_ascii=False)},
-            ]
-        )
-    return data
-
-
-def main_agent_prepare_task(
-    client: OpenAI,
-    manager_model: str,
-    user_task: str,
-    goal: str,
-    session_manager: SessionManager | None = None,
-    session_limit: int = 8,
-) -> str:
-    payload = {
-        "goal": goal,
-        "user_task": user_task,
-    }
-    user_content = json.dumps(payload, ensure_ascii=False)
-    messages = [{"role": "system", "content": MAIN_AGENT_SYSTEM_PROMPT}]
-    if session_manager is not None:
-        messages.extend(session_manager.get_recent(session_limit))
-    messages.append({"role": "user", "content": user_content})
-    try:
-        chat_result = chat_with_json_extraction(
-            client=client,
-            model=manager_model,
-            messages=messages,
-            temperature=0,
-        )
-        resp = chat_result.get("response")
-        raw_content = (resp.choices[0].message.content or "").strip() if resp is not None else ""
-        rewritten = ""
-        if isinstance(chat_result, dict):
-            text_value = chat_result.get("text")
-            if isinstance(text_value, str) and text_value.strip():
-                rewritten = text_value.strip()
-            elif "data" in chat_result:
-                data_value = chat_result.get("data")
-                if isinstance(data_value, (dict, list)):
-                    rewritten = json.dumps(data_value, ensure_ascii=False)
-                elif data_value is not None:
-                    rewritten = str(data_value).strip()
-        if not rewritten:
-            rewritten = raw_content
-        result = rewritten or user_task
-        if session_manager is not None:
-            session_manager.add_messages(
-                [
-                    {"role": "user", "content": user_content},
-                    {"role": "assistant", "content": result},
-                ]
-            )
-        return result
-    except Exception:
-        LOGGER.exception("Main agent task rewrite failed, fallback to user task")
-        return user_task
-
-
 def write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def build_round_messages(message: str, codex_result: dict[str, Any], decision: dict[str, Any]) -> list[dict[str, Any]]:
-    codex_content = codex_result.get("final_message") or "\n".join(str(codex_result.get("stderr", "")).splitlines()[-20:])
-    messages = [
-        {"role": "user", "content": message},
-        {"role": "main agent", "content": codex_content or "[empty]"},
-        {"role": "main agent", "content": json.dumps(decision, ensure_ascii=False)},
-    ]
-    judge_user_prompt = ""
-    for field in ("user_prompt", "prompt"):
-        value = decision.get(field)
-        if isinstance(value, str) and value.strip():
-            judge_user_prompt = value.strip()
-            break
-    if judge_user_prompt:
-        messages.append({"role": "judge", "content": judge_user_prompt})
-    return messages
+# Re-export helpers migrated into services.main_agent_loop.
+judge_next_step = main_agent_loop.judge_next_step
+main_agent_prepare_task = main_agent_loop.main_agent_prepare_task
+build_round_messages = main_agent_loop.build_round_messages
 
 
 def _resolve_commit_message_model(manager_model: str | None, manager_models: list[str] | None) -> str:
