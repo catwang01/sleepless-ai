@@ -360,12 +360,10 @@ class AgentLoopRunner:
         self,
         *,
         main_agent_loop: MainAgentLoop,
-        config: Any,
-        args: Any,
+        runtime_config: Any,
         queues: Any,
         request_input: Any,
         emit_event: Any,
-        resolve_commit_message_model: Any,
         run_codex_exec: Any,
         merge_codex_worktree: Any,
         freeze_activity_summary: Any,
@@ -379,12 +377,10 @@ class AgentLoopRunner:
         task_cancelled_history_entry: str,
     ) -> None:
         self.main_agent_loop = main_agent_loop
-        self.config = config
-        self.args = args
+        self.runtime_config = runtime_config
         self.queues = queues
         self.request_input = request_input
         self.emit_event = emit_event
-        self.resolve_commit_message_model = resolve_commit_message_model
         self.run_codex_exec = run_codex_exec
         self.merge_codex_worktree = merge_codex_worktree
         self.freeze_activity_summary = freeze_activity_summary
@@ -418,21 +414,21 @@ class AgentLoopRunner:
         initial_message_seed: str | None,
         active_session_id: str | None,
     ) -> dict[str, Any]:
-        repo_path = Path(self.args.repo_path or self.config.workers.repo_path).resolve()
-        codex_bin = self.args.codex_bin or self.config.workers.codex_bin
-        codex_model = self.args.codex_model if self.args.codex_model is not None else self.config.workers.model
-        skip_git_repo_check = self.config.workers.skip_git_repo_check
-        full_auto = self.config.workers.full_auto
-        use_git_worktree = getattr(self.config.workers, "use_git_worktree", True)
-        proxy_env, clear_proxy_env = self.config.workers.proxy.to_env()
-        codex_timeout_seconds = self.args.codex_timeout_seconds
-        max_rounds = self.args.max_rounds
-        conversation_log_arg = self.args.conversation_log
-        manager_cfg = self.config.manager
-        manager_models = [m for m in (manager_cfg.models or []) if m]
-        commit_message_model = self.resolve_commit_message_model(manager_cfg.model, manager_models)
-        commit_message_api_key = self.args.api_key if self.args.api_key is not None else manager_cfg.api_key
-        commit_message_base_url = self.args.base_url if self.args.base_url is not None else manager_cfg.base_url
+        runtime = self.runtime_config
+        repo_path = Path(runtime.repo_path)
+        codex_bin = runtime.codex_bin
+        codex_model = runtime.codex_model
+        skip_git_repo_check = runtime.skip_git_repo_check
+        full_auto = runtime.full_auto
+        use_git_worktree = runtime.use_git_worktree
+        proxy_env = runtime.proxy_env
+        clear_proxy_env = runtime.clear_proxy_env
+        codex_timeout_seconds = runtime.codex_timeout_seconds
+        max_rounds = runtime.max_rounds
+        conversation_log_arg = runtime.conversation_log
+        commit_message_model = runtime.commit_message_model
+        commit_message_api_key = runtime.api_key
+        commit_message_base_url = runtime.base_url
 
         goal = ""
         current_message = ""

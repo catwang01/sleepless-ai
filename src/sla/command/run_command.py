@@ -38,8 +38,79 @@ class RunLoopDeps(BaseModel):
     task_cancelled_history_entry: str
 
 
+class RuntimeConfig(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    config_path: str
+    repo_path: Path
+    codex_bin: str
+    codex_model: str | None
+    skip_git_repo_check: bool
+    full_auto: bool
+    use_git_worktree: bool
+    proxy_env: dict[str, str]
+    clear_proxy_env: bool
+    manager_model: str
+    judge_model: str
+    commit_message_model: str | None
+    base_url: str | None
+    api_key: str | None
+    max_rounds: int
+    codex_timeout_seconds: int
+    conversation_log: str
+    resume: str | None
+    task: str | None
+    serve_ui: bool
+    ui_host: str
+    ui_port: int
+    ui_dist_dir: Path | None
+
+    @classmethod
+    def from_config_and_args(
+        cls,
+        *,
+        config: Any,
+        args: argparse.Namespace,
+        resolve_commit_message_model: Any,
+    ) -> RuntimeConfig:
+        manager_models = [m for m in (config.manager.models or []) if m]
+        manager_model = (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
+        judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
+        manager_cfg = config.manager
+        base_url = args.base_url if args.base_url is not None else manager_cfg.base_url
+        api_key = args.api_key if args.api_key is not None else manager_cfg.api_key
+        proxy_env, clear_proxy_env = config.workers.proxy.to_env()
+        return cls(
+            config_path=args.config,
+            repo_path=Path(args.repo_path or config.workers.repo_path).resolve(),
+            codex_bin=args.codex_bin or config.workers.codex_bin,
+            codex_model=args.codex_model if args.codex_model is not None else config.workers.model,
+            skip_git_repo_check=config.workers.skip_git_repo_check,
+            full_auto=config.workers.full_auto,
+            use_git_worktree=getattr(config.workers, "use_git_worktree", True),
+            proxy_env=proxy_env,
+            clear_proxy_env=clear_proxy_env,
+            manager_model=manager_model,
+            judge_model=judge_model,
+            commit_message_model=resolve_commit_message_model(config.manager.model, manager_models),
+            base_url=base_url,
+            api_key=api_key,
+            max_rounds=args.max_rounds,
+            codex_timeout_seconds=args.codex_timeout_seconds,
+            conversation_log=args.conversation_log,
+            resume=args.resume,
+            task=args.task,
+            serve_ui=bool(args.serve_ui),
+            ui_host=args.ui_host,
+            ui_port=int(args.ui_port),
+            ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
+        )
+
+
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     queues = AgentRenderQueues()
+    runtime: RuntimeConfig | None = None
+    active_session_id: str | None = None
 
     def _build_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> list[str]:
         quoted_config = shlex.quote(config_path)
@@ -57,7 +128,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         if event == "plain_text":
             return str(payload.get("text") or "")
         if event == "statusline_update":
-            worktree_name = _resolve_statusline_worktree_name(repo_path, payload.get("worktree_session"))
+            if runtime is None:
+                return None
+            worktree_name = _resolve_statusline_worktree_name(runtime.repo_path, payload.get("worktree_session"))
             deps.set_prompt_statusline(
                 _render_statusline(
                     worktree_name,
@@ -118,35 +191,25 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         return deps.prompt_task()
 
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
+    runtime = RuntimeConfig.from_config_and_args(
+        config=config,
+        args=args,
+        resolve_commit_message_model=deps.resolve_commit_message_model,
+    )
 
-    repo_path = Path(args.repo_path or config.workers.repo_path).resolve()
-    manager_models = [m for m in (config.manager.models or []) if m]
-    manager_model = (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
-    judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
-    manager_cfg = config.manager
-    if args.base_url is not None:
-        base_url = args.base_url
-    else:
-        base_url = manager_cfg.base_url
-
-    if args.api_key is not None:
-        api_key = args.api_key
-    else:
-        api_key = manager_cfg.api_key
-
-    if not api_key:
+    if not runtime.api_key:
         _emit_event("plain_text", {"text": "Missing API key. Provide manager.api_key in config, or --api-key."})
         return 2
 
-    client = deps.openai_client_factory(api_key=api_key, base_url=base_url)
-    next_message_seed = args.task.strip() if args.task else None
-    if args.task is not None and not next_message_seed:
+    client = deps.openai_client_factory(api_key=runtime.api_key, base_url=runtime.base_url)
+    next_message_seed = runtime.task.strip() if runtime.task else None
+    if runtime.task is not None and not next_message_seed:
         _emit_event("plain_text", {"text": "Empty message."})
         return 2
 
-    active_session_id = SessionManager.normalize_session_id(deps.resolve_resume_session_id(args.resume))
+    active_session_id = SessionManager.normalize_session_id(deps.resolve_resume_session_id(runtime.resume))
 
-    if args.resume and not active_session_id:
+    if runtime.resume and not active_session_id:
         _emit_event(
             "plain_text",
             {
@@ -160,19 +223,17 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
 
     main_agent_loop = MainAgentLoop(
         client=client,
-        manager_model=manager_model,
+        manager_model=runtime.manager_model,
         system_prompt=deps.main_agent_system_prompt,
-        judge_model=judge_model,
+        judge_model=runtime.judge_model,
         judge_next_step=deps.judge_next_step,
     )
     runner = AgentLoopRunner(
         main_agent_loop=main_agent_loop,
-        config=config,
-        args=args,
+        runtime_config=runtime,
         queues=queues,
         request_input=_request_input,
         emit_event=_emit_event,
-        resolve_commit_message_model=deps.resolve_commit_message_model,
         run_codex_exec=deps.run_codex_exec,
         merge_codex_worktree=deps.merge_codex_worktree,
         freeze_activity_summary=deps.freeze_activity_summary,
@@ -195,18 +256,18 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
 
     conversation_log_path = Path(result["conversation_log_path"]).resolve()
     for line in _build_resume_hints(
-        config_path=args.config,
+        config_path=runtime.config_path,
         session_id=result.get("latest_session_id"),
         conversation_log_path=conversation_log_path,
     ):
         print(line)
 
-    if args.serve_ui:
+    if runtime.serve_ui:
         deps.serve_conversation_ui(
             path=conversation_log_path,
-            host=args.ui_host,
-            port=args.ui_port,
-            ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
+            host=runtime.ui_host,
+            port=runtime.ui_port,
+            ui_dist_dir=runtime.ui_dist_dir,
         )
 
     return int(result["exit_code"])
