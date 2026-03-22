@@ -139,6 +139,30 @@ def test_resolve_conversation_log_path_prefers_top_level_session_id_placeholder(
     assert path.name == "sess_top_level_new_001.json"
 
 
+def test_resolve_conversation_log_path_uses_session_init_time_when_available() -> None:
+    module = _load_module()
+
+    path = module.resolve_conversation_log_path(
+        ".sla/sessions/conversation.json",
+        rounds=[],
+        session={"session_id": "sess_top_level_new_001", "init_time": "2026-03-22-11-58"},
+    )
+
+    assert path.name == "2026-03-22-11-58-sess_top_level_new_001.json"
+
+
+def test_resolve_conversation_log_path_supports_init_time_placeholder() -> None:
+    module = _load_module()
+
+    path = module.resolve_conversation_log_path(
+        ".sla/sessions/{session_id}_{init_time}.dat",
+        rounds=[],
+        session={"id": "sess_top_level_001", "init_time": "2026-03-22-12-30"},
+    )
+
+    assert path.name == "sess_top_level_001_2026-03-22-12-30.dat"
+
+
 def test_discover_session_id_accepts_non_uuid_session_id_fields() -> None:
     module = _load_module()
     output = '\n'.join([

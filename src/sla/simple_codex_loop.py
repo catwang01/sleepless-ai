@@ -744,15 +744,19 @@ def resolve_conversation_log_path(
     session: dict[str, Any] | None = None,
 ) -> Path:
     session_id: str | None = None
+    session_init_time: str | None = None
     if isinstance(session, dict):
         session_value = session.get("session_id")
         if not isinstance(session_value, str) or not session_value.strip():
             session_value = session.get("id")
         if isinstance(session_value, str) and session_value.strip():
             session_id = session_value.strip()
+        init_time_value = session.get("init_time")
+        if isinstance(init_time_value, str) and init_time_value.strip():
+            session_init_time = init_time_value.strip()
     if not session_id:
         session_id = _resolve_session_id_from_rounds(rounds)
-    timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M")
+    timestamp = session_init_time or datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M")
     path = Path(path_text)
     requires_session_id = "{session_id}" in path_text or not path.suffix or path.name == "conversation.json"
 
@@ -761,8 +765,12 @@ def resolve_conversation_log_path(
 
     filename = f"{timestamp}-{session_id}.json"
 
-    if "{session_id}" in path_text or "{timestamp}" in path_text:
-        return Path(path_text.replace("{session_id}", session_id or "").replace("{timestamp}", timestamp)).resolve()
+    if "{session_id}" in path_text or "{timestamp}" in path_text or "{init_time}" in path_text:
+        return Path(
+            path_text.replace("{session_id}", session_id or "")
+            .replace("{timestamp}", timestamp)
+            .replace("{init_time}", timestamp)
+        ).resolve()
 
     if not path.suffix:
         return (path / filename).resolve()
