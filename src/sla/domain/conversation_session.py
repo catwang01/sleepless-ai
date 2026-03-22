@@ -41,3 +41,11 @@ class Session(BaseModel):
     updated_at: datetime | None = Field(default=None)
     status: str | None = Field(default=None)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+__all__ = [
+    "Session",
+    "SessionEntry",
+    "SessionNestedDialogue",
+]
+

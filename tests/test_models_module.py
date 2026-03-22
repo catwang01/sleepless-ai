@@ -4,7 +4,7 @@ from sla.config import ManagerConfig as ConfigManagerConfig
 from sla.config import ProxyConfig as ConfigProxyConfig
 from sla.config import SupervisorConfig as ConfigSupervisorConfig
 from sla.config import WorkersConfig as ConfigWorkersConfig
-from sla.models.session import Session
+from sla.domain.conversation_session import Session
 from sla.models.supervisor_config import ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
 
 

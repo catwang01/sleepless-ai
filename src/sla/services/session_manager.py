@@ -8,8 +8,8 @@ from typing import Callable
 from typing import Any
 from uuid import uuid4
 
+from sla.domain.conversation_session import Session as ConversationSession
 from sla.domain.session_ref import SessionRef
-from sla.models.session import Session as ConversationSession
 
 
 def _default_write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
