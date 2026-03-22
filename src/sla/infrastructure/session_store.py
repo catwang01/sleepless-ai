@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sla.domain import SessionRef
+from sla.domain.session_ref import SessionRef
 
 
 LOGGER = logging.getLogger(__name__)
@@ -123,4 +123,3 @@ __all__ = [
     "resolve_resume_session_id",
     "write_conversation_log",
 ]
-

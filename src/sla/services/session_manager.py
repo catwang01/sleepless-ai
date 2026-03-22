@@ -8,7 +8,7 @@ from typing import Callable
 from typing import Any
 from uuid import uuid4
 
-from sla.domain import SessionRef
+from sla.domain.session_ref import SessionRef
 from sla.models.session import Session as ConversationSession
 
 

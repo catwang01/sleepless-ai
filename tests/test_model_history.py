@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from sla.services import ModelHistoryManager
+from sla.services.session_manager import SessionManager
 
 
 def test_model_history_add_get_and_trim() -> None:
-    history = ModelHistoryManager(max_messages=2)
+    history = SessionManager(max_messages=2)
 
     history.add_message(role="user", content="u1")
     history.add_message(role="assistant", content="a1")
@@ -17,7 +17,7 @@ def test_model_history_add_get_and_trim() -> None:
 
 
 def test_model_history_supports_recent_window_and_clear() -> None:
-    history = ModelHistoryManager(max_messages=5)
+    history = SessionManager(max_messages=5)
     history.add_messages(
         [
             {"role": "user", "content": "u1"},

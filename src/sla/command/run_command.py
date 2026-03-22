@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict
 
 from sla.models import RuntimeConfig
 from sla.presentation.tui.statusline import _render_statusline, _resolve_statusline_worktree_name
-from sla.services import AgentLoopRunner, AgentRenderQueues, MainAgentLoop, SessionManager
+from sla.services.agent_render_queue import AgentRenderQueues
+from sla.services.main_agent_loop import AgentLoopRunner, MainAgentLoop
+from sla.services.session_manager import SessionManager
 
 
 class RunLoopDeps(BaseModel):

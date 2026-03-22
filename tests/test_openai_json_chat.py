@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from sla.services import openai_json_chat
+import sla.services.openai_json_chat as openai_json_chat
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.services.openai_json_chat import parse_response
 

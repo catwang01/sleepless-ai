@@ -202,8 +202,6 @@ class MainAgentLoop:
         self.manager_model = manager_model
         self.system_prompt = system_prompt
         self.user_session_manager = session_manager or SessionManager(max_messages=30)
-        # Backward-compatible alias for existing call sites/tests.
-        self.session_manager = self.user_session_manager
         self.codex_session_manager = codex_session_manager or SessionManager(max_messages=30)
         self.judge_model = judge_model or manager_model
         self._judge_next_step = judge_next_step
