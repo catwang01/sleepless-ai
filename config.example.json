@@ -21,7 +21,6 @@
 
   // Manager LLM settings (OpenAI-compatible)
   manager: {
-    agents_file: 'AGENTS.md',
     api_key: '<YOUR_API_KEY>',
     base_url: null,
     models: ['gpt-5.4', 'gpt-5.4-mini'],

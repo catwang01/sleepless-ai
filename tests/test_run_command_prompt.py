@@ -12,7 +12,6 @@ def test_build_main_agent_system_prompt_reads_dot_sla_agents_file(tmp_path) -> N
     result = build_main_agent_system_prompt(
         base_prompt="base prompt",
         repo_path=repo_path,
-        agents_file="AGENTS.md",
     )
 
     assert result == "dot sla rules\n\nbase prompt"
@@ -26,7 +25,6 @@ def test_build_main_agent_system_prompt_does_not_fallback_to_root_agents_file(tm
     result = build_main_agent_system_prompt(
         base_prompt="base prompt",
         repo_path=repo_path,
-        agents_file=".sla/AGENTS.md",
     )
 
     assert result == "base prompt"
@@ -39,7 +37,6 @@ def test_build_main_agent_system_prompt_uses_base_when_dot_sla_agents_file_missi
     result = build_main_agent_system_prompt(
         base_prompt="base prompt",
         repo_path=repo_path,
-        agents_file="AGENTS.md",
     )
 
     assert result == "base prompt"
@@ -54,7 +51,6 @@ def test_build_main_agent_system_prompt_uses_base_for_empty_dot_sla_agents_file(
     result = build_main_agent_system_prompt(
         base_prompt="base prompt",
         repo_path=repo_path,
-        agents_file="AGENTS.md",
     )
 
     assert result == "base prompt"

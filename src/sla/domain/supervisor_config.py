@@ -58,7 +58,6 @@ class ManagerConfig(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     api_key_env: str | None = None
-    agents_file: str = "AGENTS.md"
     prompt: str | None = None
 
     @field_validator("base_url", "api_key", "api_key_env", mode="before")

@@ -20,7 +20,6 @@ def test_defaults_from_empty_dict() -> None:
     assert cfg.workers.proxy.clear_existing is False
     assert cfg.manager.model_strategy == "round_robin"
     assert cfg.manager.api_style is None
-    assert cfg.manager.agents_file == "AGENTS.md"
 
 
 def test_manager_models_string_is_normalized() -> None:

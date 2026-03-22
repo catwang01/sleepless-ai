@@ -40,8 +40,7 @@ class RunLoopDeps(BaseModel):
     task_cancelled_history_entry: str
 
 
-def build_main_agent_system_prompt(*, base_prompt: str, repo_path: Path, agents_file: str | None) -> str:
-    _ = agents_file
+def build_main_agent_system_prompt(*, base_prompt: str, repo_path: Path) -> str:
     candidate = repo_path / ".sla" / "AGENTS.md"
     if not candidate.exists() or not candidate.is_file():
         return base_prompt
@@ -173,7 +172,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     system_prompt = build_main_agent_system_prompt(
         base_prompt=deps.main_agent_system_prompt,
         repo_path=runtime.repo_path,
-        agents_file=getattr(config.manager, "agents_file", None),
     )
 
     main_agent_loop = MainAgentLoop(
