@@ -162,8 +162,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         client=client,
         manager_model=manager_model,
         system_prompt=deps.main_agent_system_prompt,
+        judge_model=judge_model,
+        judge_next_step=deps.judge_next_step,
     )
-    judge_session = SessionManager(max_messages=40)
 
     def _refresh_statusline() -> None:
         deps.set_prompt_statusline(
@@ -268,24 +269,13 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     print(f"[Round {round_number}] codex actions: {deps.format_activity_summary(activity_summary)}")
                     print(f"[Round {round_number}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
 
-                    decision = deps.judge_next_step(
-                        client=client,
-                        judge_model=judge_model,
+                    decision = main_agent_loop.evaluate_next_step(
                         goal=goal,
                         last_task=current_message,
                         codex_result=codex_result,
-                        session_manager=judge_session,
                     )
                     print(f"[Round {round_number}] judge: {json.dumps(decision, ensure_ascii=False)}")
-                    judge_user_prompt = (
-                        decision.get("user_prompt")
-                        if isinstance(decision.get("user_prompt"), str)
-                        else (
-                            decision.get("prompt")
-                            if isinstance(decision.get("prompt"), str)
-                            else ""
-                        )
-                    ).strip()
+                    judge_user_prompt = main_agent_loop.extract_user_prompt(decision)
 
                     round_record = {
                         "round": round_number,

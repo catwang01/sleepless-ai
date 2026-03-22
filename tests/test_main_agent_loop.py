@@ -75,3 +75,30 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
         {"role": "user", "content": "MAIN::task"},
         {"role": "assistant", "content": "codex output"},
     ]
+
+
+def test_main_agent_loop_evaluate_next_step_uses_internal_judge() -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_judge_next_step(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {"done": True, "next_task": "", "reason": "ok", "user_prompt": "reply user"}
+
+    loop = MainAgentLoop(
+        client=object(),
+        manager_model="gpt-5.4-mini",
+        system_prompt="system prompt",
+        judge_model="judge-model",
+        judge_next_step=_fake_judge_next_step,
+    )
+
+    decision = loop.evaluate_next_step(
+        goal="goal",
+        last_task="task",
+        codex_result={"returncode": 0, "final_message": "ok", "stderr": ""},
+    )
+
+    assert decision["done"] is True
+    assert captured["judge_model"] == "judge-model"
+    assert captured["goal"] == "goal"
+    assert isinstance(captured["session_manager"], SessionManager)
