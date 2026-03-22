@@ -81,7 +81,7 @@ Config structure:
 CLI overrides config when both are provided:
 
 ```bash
-sla run --config .sla/config.json --codex-model gpt-5.4-mini --judge-model gpt-5.4-mini --max-rounds 10
+sla run --config .sla/config.json --codex-model gpt-5.4-mini --judge-model gpt-5.4-mini --max-rounds 20
 ```
 
 ## Notes
