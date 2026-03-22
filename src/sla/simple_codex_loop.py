@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import json
 import logging
 import re
 import subprocess
@@ -253,14 +255,188 @@ def _resolve_conflicted_files(repo_path: Path, files: list[str], *, side: str) -
     return True, ""
 
 
-def _continue_rebase_with_conflict_resolution(repo_path: Path) -> tuple[bool, list[str], str]:
+def _read_stage_file_content(repo_path: Path, path: str, *, stage: int) -> str | None:
+    show_result = _git_cmd(["show", f":{stage}:{path}"], cwd=repo_path)
+    if show_result.returncode != 0:
+        return None
+    return show_result.stdout
+
+
+def _python_syntax_score(content: str) -> int:
+    try:
+        ast.parse(content)
+    except SyntaxError:
+        return -2
+    return 2
+
+
+def _json_syntax_score(content: str) -> int:
+    try:
+        json.loads(content)
+    except json.JSONDecodeError:
+        return -2
+    return 2
+
+
+def _content_quality_score(path: str, content: str) -> int:
+    score = 0
+    if not content.strip():
+        score -= 1
+
+    suffix = Path(path).suffix.lower()
+    if suffix == ".py":
+        score += _python_syntax_score(content)
+    elif suffix == ".json":
+        score += _json_syntax_score(content)
+
+    return score
+
+
+def _recursive_merge_json_values(
+    base_value: Any,
+    ours_value: Any,
+    theirs_value: Any,
+    *,
+    preferred_side: str,
+) -> Any:
+    if ours_value == theirs_value:
+        return ours_value
+    if ours_value == base_value and theirs_value != base_value:
+        return theirs_value
+    if theirs_value == base_value and ours_value != base_value:
+        return ours_value
+
+    if isinstance(ours_value, dict) and isinstance(theirs_value, dict):
+        base_dict = base_value if isinstance(base_value, dict) else {}
+        merged: dict[str, Any] = {}
+        keys = set(base_dict) | set(ours_value) | set(theirs_value)
+        for key in keys:
+            merged[key] = _recursive_merge_json_values(
+                base_dict.get(key),
+                ours_value.get(key),
+                theirs_value.get(key),
+                preferred_side=preferred_side,
+            )
+        return merged
+
+    if preferred_side == "ours":
+        return ours_value
+    return theirs_value
+
+
+def _deep_merge_json_conflict(base: str, ours: str, theirs: str, *, preferred_side: str) -> str | None:
+    try:
+        base_value = json.loads(base)
+        ours_value = json.loads(ours)
+        theirs_value = json.loads(theirs)
+    except json.JSONDecodeError:
+        return None
+
+    if not isinstance(base_value, dict) or not isinstance(ours_value, dict) or not isinstance(theirs_value, dict):
+        return None
+
+    merged = _recursive_merge_json_values(base_value, ours_value, theirs_value, preferred_side=preferred_side)
+    return f"{json.dumps(merged, indent=2, sort_keys=True, ensure_ascii=False)}\n"
+
+
+def _choose_conflict_resolution(
+    repo_path: Path,
+    path: str,
+    *,
+    default_side: str,
+    phase: str,
+) -> dict[str, str]:
+    base = _read_stage_file_content(repo_path, path, stage=1)
+    ours = _read_stage_file_content(repo_path, path, stage=2)
+    theirs = _read_stage_file_content(repo_path, path, stage=3)
+
+    if base is not None and ours is not None and theirs is not None and Path(path).suffix.lower() == ".json":
+        merged = _deep_merge_json_conflict(base, ours, theirs, preferred_side=default_side)
+        if merged is not None:
+            return {
+                "strategy": "write_merged_content",
+                "content": merged,
+                "reason": "json_deep_merge",
+                "phase": phase,
+            }
+
+    if base is not None and ours is not None and theirs is not None:
+        if ours == base and theirs != base:
+            return {"strategy": "checkout", "side": "theirs", "reason": "ours_matches_base", "phase": phase}
+        if theirs == base and ours != base:
+            return {"strategy": "checkout", "side": "ours", "reason": "theirs_matches_base", "phase": phase}
+
+    if ours is not None and theirs is not None:
+        ours_score = _content_quality_score(path, ours)
+        theirs_score = _content_quality_score(path, theirs)
+        if ours_score > theirs_score:
+            return {"strategy": "checkout", "side": "ours", "reason": "higher_quality_ours", "phase": phase}
+        if theirs_score > ours_score:
+            return {"strategy": "checkout", "side": "theirs", "reason": "higher_quality_theirs", "phase": phase}
+
+    return {"strategy": "checkout", "side": default_side, "reason": "phase_default", "phase": phase}
+
+
+def _auto_resolve_conflicted_files(
+    repo_path: Path,
+    files: list[str],
+    *,
+    default_side: str,
+    phase: str,
+) -> tuple[bool, str, list[dict[str, str]]]:
+    decision_log: list[dict[str, str]] = []
+    for path in files:
+        decision = _choose_conflict_resolution(repo_path, path, default_side=default_side, phase=phase)
+        strategy = decision.get("strategy")
+        if strategy == "write_merged_content":
+            content = decision.get("content")
+            if content is None:
+                return False, f"missing merged content for {path}", decision_log
+            target_path = repo_path / path
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(content, encoding="utf-8")
+        else:
+            side = decision.get("side", default_side)
+            checkout = _git_cmd(["checkout", f"--{side}", "--", path], cwd=repo_path)
+            if checkout.returncode != 0:
+                return False, f"git checkout --{side} failed for {path}: {checkout.stderr.strip()}", decision_log
+
+        add = _git_cmd(["add", "--", path], cwd=repo_path)
+        if add.returncode != 0:
+            return False, f"git add failed for {path}: {add.stderr.strip()}", decision_log
+
+        decision_log.append(
+            {
+                "path": path,
+                "phase": phase,
+                "strategy": decision.get("strategy", "checkout"),
+                "side": decision.get("side", "n/a"),
+                "reason": decision.get("reason", "unknown"),
+            }
+        )
+
+    return True, "", decision_log
+
+
+def _continue_rebase_with_conflict_resolution(
+    repo_path: Path,
+    *,
+    decision_log: list[dict[str, str]] | None = None,
+) -> tuple[bool, list[str], str]:
     resolved_conflicts: list[str] = []
     while True:
         conflict_files = _list_conflicted_files(repo_path)
         if conflict_files:
-            ok, err = _resolve_conflicted_files(repo_path, conflict_files, side="theirs")
+            ok, err, decisions = _auto_resolve_conflicted_files(
+                repo_path,
+                conflict_files,
+                default_side="theirs",
+                phase="rebase",
+            )
             if not ok:
                 return False, resolved_conflicts, err
+            if decision_log is not None:
+                decision_log.extend(decisions)
             resolved_conflicts.extend(conflict_files)
 
         continue_result = _git_cmd(["-c", "core.editor=true", "rebase", "--continue"], cwd=repo_path)
@@ -388,6 +564,8 @@ def merge_codex_worktree(
 
     rebase_result = _git_cmd(["rebase", "-X", "theirs", branch], cwd=base_repo_path)
     rebase_conflicts: list[str] = []
+    rebase_resolution_log: list[dict[str, str]] = []
+    merge_resolution_log: list[dict[str, str]] = []
     if rebase_result.returncode != 0:
         rebase_conflicts = _list_conflicted_files(base_repo_path)
         if not rebase_conflicts:
@@ -399,8 +577,16 @@ def merge_codex_worktree(
                 "stderr": rebase_result.stderr,
                 "branch": branch,
                 "main_branch": main_branch,
+                "rebase_resolution_log": rebase_resolution_log,
+                "merge_resolution_log": merge_resolution_log,
             }
-        initial_ok, initial_err = _resolve_conflicted_files(base_repo_path, rebase_conflicts, side="theirs")
+        initial_ok, initial_err, decisions = _auto_resolve_conflicted_files(
+            base_repo_path,
+            rebase_conflicts,
+            default_side="theirs",
+            phase="rebase",
+        )
+        rebase_resolution_log.extend(decisions)
         if not initial_ok:
             _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
             return {
@@ -410,8 +596,13 @@ def merge_codex_worktree(
                 "branch": branch,
                 "main_branch": main_branch,
                 "rebase_conflicts": sorted(set(rebase_conflicts)),
+                "rebase_resolution_log": rebase_resolution_log,
+                "merge_resolution_log": merge_resolution_log,
             }
-        rebase_ok, resolved_rebase_conflicts, rebase_err = _continue_rebase_with_conflict_resolution(base_repo_path)
+        rebase_ok, resolved_rebase_conflicts, rebase_err = _continue_rebase_with_conflict_resolution(
+            base_repo_path,
+            decision_log=rebase_resolution_log,
+        )
         rebase_conflicts = sorted(set(rebase_conflicts + resolved_rebase_conflicts))
         if not rebase_ok:
             _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
@@ -422,6 +613,8 @@ def merge_codex_worktree(
                 "branch": branch,
                 "main_branch": main_branch,
                 "rebase_conflicts": rebase_conflicts,
+                "rebase_resolution_log": rebase_resolution_log,
+                "merge_resolution_log": merge_resolution_log,
             }
 
     merge_result = _git_cmd(["merge", "--no-ff", "--no-edit", "-X", "ours", branch], cwd=base_repo_path)
@@ -439,9 +632,17 @@ def merge_codex_worktree(
                 "main_ref_before": main_ref_before,
                 "worktree_ref": worktree_ref,
                 "rebase_conflicts": rebase_conflicts,
+                "rebase_resolution_log": rebase_resolution_log,
+                "merge_resolution_log": merge_resolution_log,
             }
 
-        ok, err = _resolve_conflicted_files(base_repo_path, merge_conflicts, side="ours")
+        ok, err, merge_decisions = _auto_resolve_conflicted_files(
+            base_repo_path,
+            merge_conflicts,
+            default_side="ours",
+            phase="merge",
+        )
+        merge_resolution_log.extend(merge_decisions)
         if not ok:
             return {
                 "merged": False,
@@ -451,6 +652,8 @@ def merge_codex_worktree(
                 "main_branch": main_branch,
                 "rebase_conflicts": rebase_conflicts,
                 "merge_conflicts": merge_conflicts,
+                "rebase_resolution_log": rebase_resolution_log,
+                "merge_resolution_log": merge_resolution_log,
             }
 
         merge_commit = _git_cmd(["commit", "--no-edit"], cwd=base_repo_path)
@@ -464,6 +667,8 @@ def merge_codex_worktree(
                 "main_branch": main_branch,
                 "rebase_conflicts": rebase_conflicts,
                 "merge_conflicts": merge_conflicts,
+                "rebase_resolution_log": rebase_resolution_log,
+                "merge_resolution_log": merge_resolution_log,
             }
 
     main_ref_after = _resolve_ref(base_repo_path, main_branch)
@@ -483,6 +688,8 @@ def merge_codex_worktree(
             "worktree_ref": worktree_ref,
             "rebase_conflicts": rebase_conflicts,
             "merge_conflicts": merge_conflicts,
+            "rebase_resolution_log": rebase_resolution_log,
+            "merge_resolution_log": merge_resolution_log,
         }
 
     return {
@@ -494,6 +701,8 @@ def merge_codex_worktree(
         "worktree_ref": worktree_ref,
         "rebase_conflicts": rebase_conflicts,
         "merge_conflicts": merge_conflicts,
+        "rebase_resolution_log": rebase_resolution_log,
+        "merge_resolution_log": merge_resolution_log,
         "removed_worktree_path": str(worktree_path),
     }
 

@@ -382,6 +382,8 @@ def test_merge_codex_worktree_resolves_rebase_conflicts_preferring_main(monkeypa
             if state["diff_calls"] <= 2:
                 return subprocess.CompletedProcess(cmd, 0, stdout="src/a.py\n", stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "show"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="missing stage")
         if cmd[:3] == ["git", "checkout", "--theirs"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:2] == ["git", "add"]:
@@ -432,6 +434,8 @@ def test_merge_codex_worktree_resolves_merge_conflicts_preferring_main(monkeypat
             if state["diff_calls"] == 1:
                 return subprocess.CompletedProcess(cmd, 0, stdout="src/b.py\n", stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "show"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="missing stage")
         if cmd[:3] == ["git", "checkout", "--ours"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:2] == ["git", "add"]:
@@ -498,6 +502,179 @@ def test_resolve_conflicted_files_checks_out_and_adds_all_files(monkeypatch, tmp
     ]
 
 
+def test_auto_resolve_prefers_theirs_when_ours_matches_base(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":1:src/c.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="print('base')\n", stderr="")
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":2:src/c.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="print('base')\n", stderr="")
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":3:src/c.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="print('theirs')\n", stderr="")
+        if cmd[:3] == ["git", "checkout", "--theirs"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "add"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    ok, err, log = module._auto_resolve_conflicted_files(
+        tmp_path,
+        ["src/c.py"],
+        default_side="ours",
+        phase="merge",
+    )
+
+    assert ok is True
+    assert err == ""
+    assert ["git", "checkout", "--theirs", "--", "src/c.py"] in calls
+    assert log[0]["reason"] == "ours_matches_base"
+
+
+def test_auto_resolve_prefers_ours_when_theirs_matches_base(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":1:src/d.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="print('base')\n", stderr="")
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":2:src/d.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="print('ours')\n", stderr="")
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":3:src/d.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="print('base')\n", stderr="")
+        if cmd[:3] == ["git", "checkout", "--ours"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "add"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    ok, err, log = module._auto_resolve_conflicted_files(
+        tmp_path,
+        ["src/d.py"],
+        default_side="theirs",
+        phase="rebase",
+    )
+
+    assert ok is True
+    assert err == ""
+    assert ["git", "checkout", "--ours", "--", "src/d.py"] in calls
+    assert log[0]["reason"] == "theirs_matches_base"
+
+
+def test_auto_resolve_prefers_higher_quality_python_side(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":1:src/e.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="x = 1\n", stderr="")
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":2:src/e.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="def broken(:\n", stderr="")
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":3:src/e.py":
+            return subprocess.CompletedProcess(cmd, 0, stdout="def ok():\n    return 1\n", stderr="")
+        if cmd[:3] == ["git", "checkout", "--theirs"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "add"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    ok, err, log = module._auto_resolve_conflicted_files(
+        tmp_path,
+        ["src/e.py"],
+        default_side="ours",
+        phase="merge",
+    )
+
+    assert ok is True
+    assert err == ""
+    assert ["git", "checkout", "--theirs", "--", "src/e.py"] in calls
+    assert log[0]["reason"] == "higher_quality_theirs"
+
+
+def test_auto_resolve_deep_merges_json(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    calls: list[list[str]] = []
+    target_file = tmp_path / "config" / "feature.json"
+    target_file.parent.mkdir(parents=True, exist_ok=True)
+    target_file.write_text("{}\n", encoding="utf-8")
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":1:config/feature.json":
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"name":"svc","limits":{"qps":10}}\n', stderr="")
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":2:config/feature.json":
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"name":"svc","limits":{"qps":20},"owner":"team-a"}\n', stderr="")
+        if cmd[:2] == ["git", "show"] and cmd[2] == ":3:config/feature.json":
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"name":"svc-v2","limits":{"qps":10},"region":"cn"}\n', stderr="")
+        if cmd[:2] == ["git", "add"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "checkout"]:
+            raise AssertionError("json deep merge should not fallback to checkout")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    ok, err, log = module._auto_resolve_conflicted_files(
+        tmp_path,
+        ["config/feature.json"],
+        default_side="ours",
+        phase="merge",
+    )
+
+    assert ok is True
+    assert err == ""
+    assert log[0]["strategy"] == "write_merged_content"
+    merged = target_file.read_text(encoding="utf-8")
+    assert '"name": "svc-v2"' in merged
+    assert '"owner": "team-a"' in merged
+    assert '"region": "cn"' in merged
+    assert '"qps": 20' in merged
+
+
+def test_auto_resolve_falls_back_to_default_side_when_stage_content_missing(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "show"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="missing stage")
+        if cmd[:3] == ["git", "checkout", "--ours"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "add"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    ok, err, log = module._auto_resolve_conflicted_files(
+        tmp_path,
+        ["src/f.py"],
+        default_side="ours",
+        phase="merge",
+    )
+
+    assert ok is True
+    assert err == ""
+    assert ["git", "checkout", "--ours", "--", "src/f.py"] in calls
+    assert log[0]["reason"] == "phase_default"
+
+
 def test_continue_rebase_with_conflict_resolution_handles_multiple_rounds(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     state = {"diff_calls": 0, "continue_calls": 0}
@@ -513,6 +690,8 @@ def test_continue_rebase_with_conflict_resolution_handles_multiple_rounds(monkey
             if state["diff_calls"] in (2, 3):
                 return subprocess.CompletedProcess(cmd, 0, stdout="c.py\n", stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "show"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="missing stage")
         if cmd[:3] == ["git", "checkout", "--theirs"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:2] == ["git", "add"]:
@@ -568,6 +747,8 @@ def test_merge_codex_worktree_full_flow_with_multiple_conflicts(monkeypatch, tmp
             if state["merge_diff_calls"] == 1:
                 return subprocess.CompletedProcess(cmd, 0, stdout="m1.py\nm2.py\n", stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "show"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="missing stage")
         if cmd[:3] == ["git", "checkout", "--theirs"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:3] == ["git", "checkout", "--ours"]:
