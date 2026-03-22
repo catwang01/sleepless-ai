@@ -57,15 +57,13 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         if event == "plain_text":
             return str(payload.get("text") or "")
         if event == "statusline_update":
-            repo_path_text = str(payload.get("repo_path") or "")
-            repo_path = Path(repo_path_text) if repo_path_text else Path(".")
             worktree_name = _resolve_statusline_worktree_name(repo_path, payload.get("worktree_session"))
             deps.set_prompt_statusline(
                 _render_statusline(
                     worktree_name,
                     int(payload.get("total_tokens") or 0),
-                    payload.get("active_session_id"),
-                    str(payload.get("sla_session_id") or ""),
+                    active_session_id,
+                    "",
                 )
             )
             return None
@@ -102,16 +100,6 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             return f"Conversation log written to: {payload.get('path')}"
         if event == "conversation_json_endpoint":
             return "Conversation JSON endpoint (when UI is running): /api/conversation"
-        if event == "resume_hints":
-            conversation_log_path = Path(str(payload.get("conversation_log_path") or "")).resolve()
-            session_id = payload.get("session_id")
-            for line in _build_resume_hints(
-                config_path=args.config,
-                session_id=session_id if isinstance(session_id, str) else None,
-                conversation_log_path=conversation_log_path,
-            ):
-                print(line)
-            return None
         return str(payload.get("text") or "")
 
     def _render_pending_events() -> None:
@@ -132,17 +120,9 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
 
     repo_path = Path(args.repo_path or config.workers.repo_path).resolve()
-    codex_bin = args.codex_bin or config.workers.codex_bin
-    codex_model = args.codex_model if args.codex_model is not None else config.workers.model
-    skip_git_repo_check = config.workers.skip_git_repo_check
-    full_auto = config.workers.full_auto
-    use_git_worktree = getattr(config.workers, "use_git_worktree", True)
-    proxy_env, clear_proxy_env = config.workers.proxy.to_env()
-
     manager_models = [m for m in (config.manager.models or []) if m]
     manager_model = (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
     judge_model = args.judge_model or (manager_models[0] if manager_models else None) or config.manager.model or "gpt-5.4-mini"
-    commit_message_model = deps.resolve_commit_message_model(config.manager.model, manager_models)
     manager_cfg = config.manager
     if args.base_url is not None:
         base_url = args.base_url
@@ -187,9 +167,12 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     )
     runner = AgentLoopRunner(
         main_agent_loop=main_agent_loop,
+        config=config,
+        args=args,
         queues=queues,
         request_input=_request_input,
         emit_event=_emit_event,
+        resolve_commit_message_model=deps.resolve_commit_message_model,
         run_codex_exec=deps.run_codex_exec,
         merge_codex_worktree=deps.merge_codex_worktree,
         freeze_activity_summary=deps.freeze_activity_summary,
@@ -205,26 +188,18 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
 
     result = runner.run(
         initial_message_seed=next_message_seed,
-        max_rounds=args.max_rounds,
-        repo_path=repo_path,
-        codex_bin=codex_bin,
-        codex_model=codex_model,
-        skip_git_repo_check=skip_git_repo_check,
-        full_auto=full_auto,
-        proxy_env=proxy_env,
-        clear_proxy_env=clear_proxy_env,
-        use_git_worktree=use_git_worktree,
-        codex_timeout_seconds=args.codex_timeout_seconds,
-        commit_message_api_key=api_key,
-        commit_message_base_url=base_url,
-        commit_message_model=commit_message_model,
         active_session_id=active_session_id,
-        conversation_log_arg=args.conversation_log,
     )
 
     _render_pending_events()
 
     conversation_log_path = Path(result["conversation_log_path"]).resolve()
+    for line in _build_resume_hints(
+        config_path=args.config,
+        session_id=result.get("latest_session_id"),
+        conversation_log_path=conversation_log_path,
+    ):
+        print(line)
 
     if args.serve_ui:
         deps.serve_conversation_ui(

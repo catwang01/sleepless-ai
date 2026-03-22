@@ -360,9 +360,12 @@ class AgentLoopRunner:
         self,
         *,
         main_agent_loop: MainAgentLoop,
+        config: Any,
+        args: Any,
         queues: Any,
         request_input: Any,
         emit_event: Any,
+        resolve_commit_message_model: Any,
         run_codex_exec: Any,
         merge_codex_worktree: Any,
         freeze_activity_summary: Any,
@@ -376,9 +379,12 @@ class AgentLoopRunner:
         task_cancelled_history_entry: str,
     ) -> None:
         self.main_agent_loop = main_agent_loop
+        self.config = config
+        self.args = args
         self.queues = queues
         self.request_input = request_input
         self.emit_event = emit_event
+        self.resolve_commit_message_model = resolve_commit_message_model
         self.run_codex_exec = run_codex_exec
         self.merge_codex_worktree = merge_codex_worktree
         self.freeze_activity_summary = freeze_activity_summary
@@ -410,22 +416,24 @@ class AgentLoopRunner:
         self,
         *,
         initial_message_seed: str | None,
-        max_rounds: int,
-        repo_path: Path,
-        codex_bin: str,
-        codex_model: str | None,
-        skip_git_repo_check: bool,
-        full_auto: bool,
-        proxy_env: dict[str, str],
-        clear_proxy_env: bool,
-        use_git_worktree: bool,
-        codex_timeout_seconds: int,
-        commit_message_api_key: str | None,
-        commit_message_base_url: str | None,
-        commit_message_model: str | None,
         active_session_id: str | None,
-        conversation_log_arg: str,
     ) -> dict[str, Any]:
+        repo_path = Path(self.args.repo_path or self.config.workers.repo_path).resolve()
+        codex_bin = self.args.codex_bin or self.config.workers.codex_bin
+        codex_model = self.args.codex_model if self.args.codex_model is not None else self.config.workers.model
+        skip_git_repo_check = self.config.workers.skip_git_repo_check
+        full_auto = self.config.workers.full_auto
+        use_git_worktree = getattr(self.config.workers, "use_git_worktree", True)
+        proxy_env, clear_proxy_env = self.config.workers.proxy.to_env()
+        codex_timeout_seconds = self.args.codex_timeout_seconds
+        max_rounds = self.args.max_rounds
+        conversation_log_arg = self.args.conversation_log
+        manager_cfg = self.config.manager
+        manager_models = [m for m in (manager_cfg.models or []) if m]
+        commit_message_model = self.resolve_commit_message_model(manager_cfg.model, manager_models)
+        commit_message_api_key = self.args.api_key if self.args.api_key is not None else manager_cfg.api_key
+        commit_message_base_url = self.args.base_url if self.args.base_url is not None else manager_cfg.base_url
+
         goal = ""
         current_message = ""
         final_status = "no_task"
@@ -462,11 +470,8 @@ class AgentLoopRunner:
         self.emit_event(
             "statusline_update",
             {
-                "repo_path": str(repo_path),
                 "worktree_session": worktree_session,
                 "total_tokens": statusline_total_tokens,
-                "active_session_id": active_session_id,
-                "sla_session_id": sla_session_id,
             },
         )
 
@@ -474,11 +479,8 @@ class AgentLoopRunner:
             self.emit_event(
                 "statusline_update",
                 {
-                    "repo_path": str(repo_path),
                     "worktree_session": worktree_session,
                     "total_tokens": statusline_total_tokens,
-                    "active_session_id": active_session_id,
-                    "sla_session_id": sla_session_id,
                 },
             )
 
@@ -706,13 +708,6 @@ class AgentLoopRunner:
         conversation_session.get_conversation_payload()
         self.emit_event("conversation_log_written", {"path": str(conversation_log_path)})
         self.emit_event("conversation_json_endpoint", {})
-        self.emit_event(
-            "resume_hints",
-            {
-                "session_id": latest_session_id,
-                "conversation_log_path": str(conversation_log_path),
-            },
-        )
 
         return {
             "exit_code": exit_code,
