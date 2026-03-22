@@ -1,5 +1,6 @@
 from .codex_service import CodexService
 from .git_service import GitService
+from .agent_render_queue import AgentRenderQueues
 from .main_agent_loop import MainAgentLoop
 from .model_history import ModelHistoryManager
 from .session import Session
@@ -12,6 +13,7 @@ from .openai_json_chat import parse_response
 __all__ = [
     "CodexService",
     "GitService",
+    "AgentRenderQueues",
     "MainAgentLoop",
     "ModelHistoryManager",
     "Session",

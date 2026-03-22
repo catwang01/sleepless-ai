@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from sla.presentation import TuiConversationRenderer, WebConversationRenderer, build_conversation_view
-from sla.simple_codex_loop import _rounds_from_session_entries
+from sla.presentation.tui.viewer import _rounds_from_session_entries
 
 
 def test_rounds_from_session_entries_extracts_round_messages() -> None:

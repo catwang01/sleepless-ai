@@ -11,7 +11,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 
 from sla.presentation.tui.statusline import _render_statusline, _resolve_statusline_worktree_name
-from sla.services import MainAgentLoop, SessionManager
+from sla.services import AgentRenderQueues, MainAgentLoop, SessionManager
 
 
 class RunLoopDeps(BaseModel):
@@ -54,19 +54,39 @@ def _extract_total_tokens(usage: Any) -> int:
     return 0
 
 
-def _print_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> None:
+def _build_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> list[str]:
     quoted_config = shlex.quote(config_path)
     quoted_log_path = shlex.quote(str(conversation_log_path))
-    print("Resume commands:")
+    lines = ["Resume commands:"]
     if session_id:
         quoted_session_id = shlex.quote(session_id)
-        print(f"  sla resume --config {quoted_config} {quoted_session_id}")
+        lines.append(f"  sla resume --config {quoted_config} {quoted_session_id}")
     else:
-        print("  session id unavailable in this run (cannot resume by session id)")
-    print(f"  sla resume --config {quoted_config} {quoted_log_path}")
+        lines.append("  session id unavailable in this run (cannot resume by session id)")
+    lines.append(f"  sla resume --config {quoted_config} {quoted_log_path}")
+    return lines
 
 
 def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
+    queues = AgentRenderQueues()
+
+    def _render_print(message: str, *, stderr: bool = False) -> None:
+        if stderr:
+            queues.emit_stderr(message)
+        else:
+            queues.emit_stdout(message)
+        for item in queues.drain_agent_to_render():
+            print(item.text)
+
+    def _push_render_input(raw: str | None) -> None:
+        if raw is None:
+            queues.push_exit()
+            return
+        if raw.strip() == "/merge":
+            queues.push_merge()
+            return
+        queues.push_task(raw)
+
     config = deps.load_supervisor_config(Path(args.config) if args.config else None)
 
     repo_path = Path(args.repo_path or config.workers.repo_path).resolve()
@@ -93,13 +113,13 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
         api_key = manager_cfg.api_key
 
     if not api_key:
-        print("Missing API key. Provide manager.api_key in config, or --api-key.")
+        _render_print("Missing API key. Provide manager.api_key in config, or --api-key.")
         return 2
 
     client = deps.openai_client_factory(api_key=api_key, base_url=base_url)
     next_message_seed = args.task.strip() if args.task else None
     if args.task is not None and not next_message_seed:
-        print("Empty message.")
+        _render_print("Empty message.")
         return 2
 
     goal = ""
@@ -107,14 +127,14 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     active_session_id = SessionManager.normalize_session_id(deps.resolve_resume_session_id(args.resume))
 
     if args.resume and not active_session_id:
-        print(
+        _render_print(
             "Invalid --resume value. Provide a non-empty session id, or a conversation log with session.id "
             "."
         )
         return 2
 
     if active_session_id:
-        print(f"Resume session: {active_session_id}")
+        _render_print(f"Resume session: {active_session_id}")
 
     final_status = "no_task"
     exit_code = 1
@@ -171,15 +191,15 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
             worktree_session=worktree_session,
         )
         if merge_result.get("merged"):
-            print(f"[Worktree] merged by {trigger}: {merge_result.get('merged_branch')}")
+            _render_print(f"[Worktree] merged by {trigger}: {merge_result.get('merged_branch')}")
             worktree_session = None
             statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
             _refresh_statusline()
             return
         if merge_result.get("skipped"):
-            print(f"[Worktree] merge skipped by {trigger}: {merge_result.get('reason')}")
+            _render_print(f"[Worktree] merge skipped by {trigger}: {merge_result.get('reason')}")
             return
-        print(f"[Worktree] merge failed by {trigger}: {json.dumps(merge_result, ensure_ascii=False)}")
+        _render_print(f"[Worktree] merge failed by {trigger}: {json.dumps(merge_result, ensure_ascii=False)}")
 
     deps.set_prompt_statusline(
         _render_statusline(
@@ -191,25 +211,31 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     )
     try:
         while True:
-            user_message = next_message_seed if next_message_seed is not None else deps.prompt_task()
+            if next_message_seed is not None:
+                _push_render_input(next_message_seed)
+            else:
+                _push_render_input(deps.prompt_task())
             next_message_seed = None
-            if user_message is None:
+
+            incoming = queues.pop_render_to_agent()
+            if incoming.kind == "exit":
                 if not conversation_session.has_rounds():
-                    print("No message provided.")
+                    _render_print("No message provided.")
                     return 2
                 final_status = "stopped_by_user"
                 exit_code = 0
                 break
-            if user_message.strip() == "/merge":
+            if incoming.kind == "merge":
                 _merge_if_requested("/merge")
                 continue
+            user_message = incoming.text or ""
 
             goal = user_message
             current_message = main_agent_loop.explain_user_message(user_message=user_message, goal=goal)
             session_round_count = 0
             final_status = "max_rounds_reached"
             exit_code = 1
-            print(f"[Main Agent] message for codex:\n{current_message}")
+            _render_print(f"[Main Agent] message for codex:\n{current_message}")
 
             try:
                 while True:
@@ -217,7 +243,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                         break
                     session_round_count += 1
                     round_number = session_round_count
-                    print(f"\n[Round {round_number}] message: {current_message}")
+                    _render_print(f"\n[Round {round_number}] message: {current_message}")
                     codex_result = deps.run_codex_exec(
                         task=current_message,
                         repo_path=repo_path,
@@ -243,25 +269,25 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     statusline_worktree_name = _resolve_statusline_worktree_name(repo_path, worktree_session)
                     statusline_total_tokens += _extract_total_tokens(codex_result.get("token_usage"))
                     _refresh_statusline()
-                    print(f"[Round {round_number}] codex returncode: {codex_result['returncode']}")
+                    _render_print(f"[Round {round_number}] codex returncode: {codex_result['returncode']}")
                     if codex_result["final_message"]:
-                        print(f"[Round {round_number}] codex final:\n{codex_result['final_message']}")
+                        _render_print(f"[Round {round_number}] codex final:\n{codex_result['final_message']}")
                     elif codex_result["stderr"]:
-                        print(
+                        _render_print(
                             f"[Round {round_number}] codex stderr tail:\n"
                             + "\n".join(codex_result["stderr"].splitlines()[-20:])
                         )
                     main_agent_loop.record_codex_exchange(codex_task=current_message, codex_result=codex_result)
                     activity_summary = codex_result.get("activity_summary") or deps.freeze_activity_summary(deps.new_activity_summary())
-                    print(f"[Round {round_number}] codex actions: {deps.format_activity_summary(activity_summary)}")
-                    print(f"[Round {round_number}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
+                    _render_print(f"[Round {round_number}] codex actions: {deps.format_activity_summary(activity_summary)}")
+                    _render_print(f"[Round {round_number}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
 
                     decision = main_agent_loop.evaluate_next_step(
                         goal=goal,
                         last_task=current_message,
                         codex_result=codex_result,
                     )
-                    print(f"[Round {round_number}] judge: {json.dumps(decision, ensure_ascii=False)}")
+                    _render_print(f"[Round {round_number}] judge: {json.dumps(decision, ensure_ascii=False)}")
                     judge_user_prompt = main_agent_loop.extract_user_prompt(decision)
 
                     round_record = {
@@ -299,20 +325,22 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
 
                     if decision["done"]:
                         if judge_user_prompt:
-                            print(f"\n[Judge -> User] {judge_user_prompt}")
+                            _render_print(f"\n[Judge -> User] {judge_user_prompt}")
                         while True:
-                            next_goal = deps.prompt_next_task_after_done()
-                            if next_goal is None:
+                            _push_render_input(deps.prompt_next_task_after_done())
+                            follow_up = queues.pop_render_to_agent()
+                            if follow_up.kind == "exit":
                                 final_status = "done"
                                 exit_code = 0
                                 break
-                            if next_goal.strip() == "/merge":
+                            if follow_up.kind == "merge":
                                 _merge_if_requested("/merge")
                                 continue
                             session_round_count = 0
+                            next_goal = follow_up.text or ""
                             goal = next_goal
                             current_message = main_agent_loop.explain_user_message(user_message=next_goal, goal=goal)
-                            print(f"[Main Agent] message for codex:\n{current_message}")
+                            _render_print(f"[Main Agent] message for codex:\n{current_message}")
                             break
                         if final_status == "done":
                             break
@@ -325,21 +353,21 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                     elif isinstance(decision.get("next_task"), str) and decision.get("next_task").strip():
                         next_message = decision.get("next_task").strip()
                     if not next_message:
-                        print("\nStop: judge did not provide next_message/next_task.")
+                        _render_print("\nStop: judge did not provide next_message/next_task.")
                         final_status = "missing_next_task"
                         exit_code = 1
                         break
                     current_message = main_agent_loop.explain_user_message(user_message=next_message, goal=goal)
-                    print(f"[Main Agent] message for codex:\n{current_message}")
+                    _render_print(f"[Main Agent] message for codex:\n{current_message}")
                     main_agent_loop.set_current_message(current_message)
             except KeyboardInterrupt:
                 deps.append_prompt_history("task", deps.task_cancelled_history_entry)
-                print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
+                _render_print("\nLoop interrupted by Ctrl+C. Returning to task prompt.")
                 session_round_count = 0
                 continue
 
             if final_status == "max_rounds_reached":
-                print("\nStop: reached max rounds.")
+                _render_print("\nStop: reached max rounds.")
             session_round_count = 0
 
             break
@@ -361,14 +389,15 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
     if resolved_final_path != conversation_log_path:
         conversation_log_path = resolved_final_path
     conversation_session.flush()
-    conversation_payload = conversation_session.get_conversation_payload()
-    print(f"Conversation log written to: {conversation_log_path}")
-    print(f"Conversation JSON endpoint (when UI is running): /api/conversation")
-    _print_resume_hints(
+    conversation_session.get_conversation_payload()
+    _render_print(f"Conversation log written to: {conversation_log_path}")
+    _render_print("Conversation JSON endpoint (when UI is running): /api/conversation")
+    for resume_line in _build_resume_hints(
         config_path=args.config,
         session_id=latest_session_id,
         conversation_log_path=conversation_log_path,
-    )
+    ):
+        _render_print(resume_line)
 
     if args.serve_ui:
         deps.serve_conversation_ui(
