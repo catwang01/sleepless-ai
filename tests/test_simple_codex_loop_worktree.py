@@ -332,6 +332,8 @@ def test_merge_codex_worktree_merges_and_removes(monkeypatch, tmp_path: Path) ->
             return subprocess.CompletedProcess(cmd, 0, stdout="rebased", stderr="")
         if cmd[:2] == ["git", "merge"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
+        if cmd[:2] == ["git", "commit"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="squash commit", stderr="")
         if cmd[:3] == ["git", "worktree", "remove"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         raise AssertionError(f"unexpected command: {cmd} (cwd={cwd_path})")
@@ -352,7 +354,8 @@ def test_merge_codex_worktree_merges_and_removes(monkeypatch, tmp_path: Path) ->
         ["git", "rev-parse", "main"],
         ["git", "rev-parse", "codex-loop-1"],
         ["git", "rebase", "-X", "theirs", "codex-loop-1"],
-        ["git", "merge", "--no-ff", "--no-edit", "-X", "ours", "codex-loop-1"],
+        ["git", "merge", "--squash", "codex-loop-1"],
+        ["git", "commit", "--no-edit"],
         ["git", "rev-parse", "main"],
         ["git", "worktree", "remove", str(worktree_path), "--force"],
     ]
@@ -392,6 +395,8 @@ def test_merge_codex_worktree_resolves_rebase_conflicts_preferring_main(monkeypa
             return subprocess.CompletedProcess(cmd, 0, stdout="continued", stderr="")
         if cmd[:2] == ["git", "merge"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
+        if cmd[:2] == ["git", "commit"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="squash commit", stderr="")
         if cmd[:3] == ["git", "worktree", "remove"]:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         raise AssertionError(f"unexpected command: {cmd}")
