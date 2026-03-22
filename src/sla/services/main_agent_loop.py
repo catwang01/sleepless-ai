@@ -16,14 +16,20 @@ class MainAgentLoop:
         manager_model: str,
         system_prompt: str,
         session_manager: SessionManager | None = None,
+        codex_session_manager: SessionManager | None = None,
         session_limit: int = 8,
+        codex_session_limit: int = 8,
         logger: logging.Logger | None = None,
     ) -> None:
         self.client = client
         self.manager_model = manager_model
         self.system_prompt = system_prompt
-        self.session_manager = session_manager or SessionManager(max_messages=30)
+        self.user_session_manager = session_manager or SessionManager(max_messages=30)
+        # Backward-compatible alias for existing call sites/tests.
+        self.session_manager = self.user_session_manager
+        self.codex_session_manager = codex_session_manager or SessionManager(max_messages=30)
         self.session_limit = session_limit
+        self.codex_session_limit = codex_session_limit
         self.logger = logger or logging.getLogger(__name__)
         self.goal: str = ""
         self.current_message: str = ""
@@ -52,7 +58,7 @@ class MainAgentLoop:
         }
         user_content = json.dumps(payload, ensure_ascii=False)
         messages = [{"role": "system", "content": self.system_prompt}]
-        messages.extend(self.session_manager.get_recent(self.session_limit))
+        messages.extend(self.user_session_manager.get_recent(self.session_limit))
         messages.append({"role": "user", "content": user_content})
         try:
             chat_result = chat_with_json_extraction(
@@ -63,7 +69,7 @@ class MainAgentLoop:
             )
             rewritten = self._extract_visible_text(chat_result).strip()
             result = rewritten or user_message
-            self.session_manager.add_messages(
+            self.user_session_manager.add_messages(
                 [
                     {"role": "user", "content": user_content},
                     {"role": "assistant", "content": result},
@@ -78,3 +84,27 @@ class MainAgentLoop:
 
     def set_current_message(self, message: str) -> None:
         self.current_message = message
+
+    def record_codex_exchange(self, *, codex_task: str, codex_result: dict[str, Any]) -> None:
+        output = ""
+        final_message = codex_result.get("final_message")
+        if isinstance(final_message, str) and final_message.strip():
+            output = final_message.strip()
+        else:
+            stderr = codex_result.get("stderr")
+            if isinstance(stderr, str) and stderr.strip():
+                output = "\n".join(stderr.splitlines()[-20:]).strip()
+        if not output:
+            output = "[no-codex-output]"
+        self.codex_session_manager.add_messages(
+            [
+                {"role": "user", "content": (codex_task or "").strip()},
+                {"role": "assistant", "content": output},
+            ]
+        )
+
+    def get_user_history(self, count: int | None = None) -> list[dict[str, str]]:
+        return self.user_session_manager.get_recent(count if count is not None else self.session_limit)
+
+    def get_codex_history(self, count: int | None = None) -> list[dict[str, str]]:
+        return self.codex_session_manager.get_recent(count if count is not None else self.codex_session_limit)

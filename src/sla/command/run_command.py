@@ -263,6 +263,7 @@ def run_loop_command(args: argparse.Namespace, deps: RunLoopDeps) -> int:
                             f"[Round {round_number}] codex stderr tail:\n"
                             + "\n".join(codex_result["stderr"].splitlines()[-20:])
                         )
+                    main_agent_loop.record_codex_exchange(codex_task=current_message, codex_result=codex_result)
                     activity_summary = codex_result.get("activity_summary") or deps.freeze_activity_summary(deps.new_activity_summary())
                     print(f"[Round {round_number}] codex actions: {deps.format_activity_summary(activity_summary)}")
                     print(f"[Round {round_number}] codex tokens: {deps.format_token_usage(codex_result.get('token_usage'))}")
