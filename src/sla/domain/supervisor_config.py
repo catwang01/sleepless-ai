@@ -85,12 +85,22 @@ class ManagerConfig(BaseModel):
             return [value]
         return value
 
+
+class NotificationConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = True
+    toast: bool = True
+    desktop: bool = False
+
+
 class SupervisorConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     task: str | None = None
     workers: WorkersConfig = Field(default_factory=WorkersConfig)
     manager: ManagerConfig = Field(default_factory=ManagerConfig)
+    notification: NotificationConfig = Field(default_factory=NotificationConfig)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "SupervisorConfig":
@@ -101,5 +111,6 @@ __all__ = [
     "ProxyConfig",
     "WorkersConfig",
     "ManagerConfig",
+    "NotificationConfig",
     "SupervisorConfig",
 ]

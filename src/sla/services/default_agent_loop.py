@@ -12,6 +12,7 @@ from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
 from sla.presentation.tui.statusline import _render_statusline, _resolve_statusline_worktree_name
 from sla.services.in_memory_agent_render_queue import InMemoryAgentRenderQueue
+from sla.services.notification_service import send_desktop_notification
 
 
 def build_main_agent_system_prompt(*, base_prompt: str, repo_path: Path) -> str:
@@ -163,6 +164,18 @@ class DefaultAgentLoop(AgentLoop):
                 return f"[Round {payload.get('round')}] judge: {payload.get('decision') or ''}"
             if event == "judge_user_prompt":
                 return f"\n[Judge -> User] {payload.get('prompt') or ''}"
+            if event == "notification_toast":
+                round_value = payload.get("round")
+                reason = str(payload.get("reason") or "task_completed")
+                return f"\n[Toast] Task completed at round {round_value} ({reason})."
+            if event == "notification_desktop":
+                round_value = payload.get("round")
+                reason = str(payload.get("reason") or "task_completed")
+                title = "SLA Task Completed"
+                message = f"Round {round_value} completed ({reason})."
+                sent = send_desktop_notification(title=title, message=message)
+                status = "sent" if sent else "skipped"
+                return f"[Notification] desktop {status}: {message}"
             if event == "conversation_log_written":
                 return f"Conversation log written to: {payload.get('path')}"
             if event == "conversation_json_endpoint":
@@ -306,4 +319,3 @@ class DefaultAgentLoop(AgentLoop):
             )
 
         return int(result["exit_code"])
-

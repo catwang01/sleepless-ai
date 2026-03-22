@@ -5,7 +5,7 @@ from pathlib import Path
 import json5
 from pydantic import ValidationError
 
-from sla.domain.supervisor_config import ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
+from sla.domain.supervisor_config import NotificationConfig, ManagerConfig, ProxyConfig, SupervisorConfig, WorkersConfig
 
 
 def resolve_commit_message_model(
@@ -41,6 +41,7 @@ __all__ = [
     "ProxyConfig",
     "WorkersConfig",
     "ManagerConfig",
+    "NotificationConfig",
     "SupervisorConfig",
     "load_supervisor_config",
     "resolve_commit_message_model",

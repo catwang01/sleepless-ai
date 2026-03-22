@@ -24,6 +24,9 @@ def test_defaults_from_empty_dict() -> None:
     assert cfg.workers.proxy.clear_existing is False
     assert cfg.manager.model_strategy == "round_robin"
     assert cfg.manager.api_style is None
+    assert cfg.notification.enabled is True
+    assert cfg.notification.toast is True
+    assert cfg.notification.desktop is False
 
 
 def test_manager_models_string_is_normalized() -> None:
@@ -107,3 +110,25 @@ def test_load_supervisor_config_parses_json5_comments(tmp_path: Path) -> None:
     assert cfg.workers.count == 3
     assert cfg.manager.models == ["gpt-5.4-mini"]
     assert cfg.task == "ship it"
+
+
+def test_notification_config_is_loaded(tmp_path: Path) -> None:
+    config_file = tmp_path / "notify.json5"
+    config_file.write_text(
+        """
+        {
+          notification: {
+            enabled: true,
+            toast: false,
+            desktop: true,
+          }
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    cfg = load_supervisor_config(config_file)
+
+    assert cfg.notification.enabled is True
+    assert cfg.notification.toast is False
+    assert cfg.notification.desktop is True

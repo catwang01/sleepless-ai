@@ -31,4 +31,11 @@
 
   // Optional one-shot task
   task: null,
+
+  // Notification settings
+  notification: {
+    enabled: true,
+    toast: true,
+    desktop: false,
+  },
 }
