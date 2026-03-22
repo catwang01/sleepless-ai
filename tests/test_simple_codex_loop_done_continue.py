@@ -322,6 +322,76 @@ def test_main_resume_from_conversation_log_restores_worktree_session(monkeypatch
     ]
 
 
+def test_main_resume_by_session_id_restores_worktree_from_session_repository(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    prompts = iter(["initial task", "exit"])
+    seen_worktree_values: list[dict[str, object] | None] = []
+    decisions = iter([{"done": True, "next_task": "", "reason": "done"}])
+
+    proxy = SimpleNamespace(to_env=lambda: ({}, False))
+    cfg = SimpleNamespace(
+        workers=SimpleNamespace(
+            repo_path=str(tmp_path),
+            codex_bin="codex",
+            model=None,
+            skip_git_repo_check=False,
+            full_auto=False,
+            use_git_worktree=True,
+            proxy=proxy,
+        ),
+        manager=SimpleNamespace(
+            models=[],
+            model="gpt-5.4-mini",
+            base_url=None,
+            api_key="test-key",
+            api_key_env=None,
+        ),
+    )
+
+    sessions_dir = tmp_path / ".sla" / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    (sessions_dir / "sess_seed_001.json").write_text(
+        '{"session_id":"sess_seed_001","worktree":{"path":"/tmp/worktree-1","branch":"codex-loop-1","base_branch":"main","created_at":"2026-03-22T00:00:00+00:00"},"status":"active","created_at":"2026-03-22T00:00:00+00:00","updated_at":"2026-03-22T00:00:00+00:00","metadata":{}}',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
+    monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+
+    def _fake_run_codex_exec(**kwargs):
+        seen_worktree_values.append(kwargs.get("worktree_session"))
+        return {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "final_message": "ok",
+            "session_id": "sess_seed_001",
+            "session_id_missing": False,
+            "token_usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+            "command": ["codex", "exec"],
+            "worktree_session": {"path": "/tmp/worktree-1", "branch": "codex-loop-1", "session_id": "sess_seed_001"},
+        }
+
+    monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
+    monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["simple_codex_loop.py", "resume", "--config", "dummy", "--max-rounds", "2", "sess_seed_001"],
+    )
+
+    exit_code = module.main()
+
+    assert exit_code == 0
+    assert seen_worktree_values == [
+        {"path": "/tmp/worktree-1", "branch": "codex-loop-1", "session_id": "sess_seed_001"}
+    ]
+
+
 def test_main_persists_active_worktree_session_in_conversation_payload(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     prompts = iter(["task", "exit"])
@@ -384,6 +454,68 @@ def test_main_persists_active_worktree_session_in_conversation_payload(monkeypat
         "session_id": "sess_123",
     }
     assert saved_payload["session"]["metadata"]["active_worktree_session"] == saved_payload["worktree_session"]
+
+
+def test_main_persists_active_worktree_session_to_session_repository(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    prompts = iter(["task", "exit"])
+    decisions = iter([{"done": True, "next_task": "", "reason": "done"}])
+
+    proxy = SimpleNamespace(to_env=lambda: ({}, False))
+    cfg = SimpleNamespace(
+        workers=SimpleNamespace(
+            repo_path=str(tmp_path),
+            codex_bin="codex",
+            model=None,
+            skip_git_repo_check=False,
+            full_auto=False,
+            use_git_worktree=True,
+            proxy=proxy,
+        ),
+        manager=SimpleNamespace(
+            models=[],
+            model="gpt-5.4-mini",
+            base_url=None,
+            api_key="test-key",
+            api_key_env=None,
+        ),
+    )
+
+    monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
+    monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
+    monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(
+        module,
+        "run_codex_exec",
+        lambda **_kwargs: {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "final_message": "ok",
+            "session_id": "sess_123",
+            "session_id_missing": False,
+            "token_usage": {},
+            "command": ["codex", "exec"],
+            "worktree_session": {
+                "path": str(tmp_path / ".sla/worktrees" / "loop-1"),
+                "branch": "codex-loop-1",
+                "session_id": "sess_123",
+            },
+        },
+    )
+    monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
+    monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
+    monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
+
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
+    exit_code = module.main()
+
+    assert exit_code == 0
+    persisted_path = tmp_path / ".sla" / "sessions" / "sess_123.json"
+    assert persisted_path.exists()
+    persisted_text = persisted_path.read_text(encoding="utf-8")
+    assert '"status": "active"' in persisted_text
+    assert '"path": "' + str(tmp_path / ".sla/worktrees" / "loop-1") + '"' in persisted_text
 
 
 def test_main_prints_resume_commands_on_exit(monkeypatch, tmp_path: Path, capsys) -> None:

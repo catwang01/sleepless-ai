@@ -27,6 +27,7 @@ from sla.domain.commit_message_policy import (
     normalize_commit_message,
     normalize_commit_message as _normalize_commit_message,
 )
+from sla.domain.repositories.session_repository import SessionRepository
 from sla.infrastructure.session_store import (
     read_latest_worktree_session_from_conversation_log,
     read_latest_session_id_from_conversation_log,
@@ -696,6 +697,7 @@ def _run_loop(args: argparse.Namespace) -> int:
         openai_client_factory=OpenAI,
         resolve_resume_session_id=resolve_resume_session_id,
         resolve_resume_worktree_session=_resolve_resume_worktree_session,
+        session_repository_factory=SessionRepository,
         prompt_task=prompt_task,
         run_codex_exec=run_codex_exec,
         merge_codex_worktree=merge_codex_worktree,

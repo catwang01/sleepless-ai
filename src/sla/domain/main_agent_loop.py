@@ -673,4 +673,5 @@ class AgentLoopRunner:
             "exit_code": exit_code,
             "conversation_log_path": str(conversation_log_path),
             "latest_session_id": latest_session_id,
+            "worktree_session": worktree_session,
         }
