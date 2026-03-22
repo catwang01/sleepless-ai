@@ -298,7 +298,7 @@ def test_main_prints_resume_commands_on_exit(monkeypatch, tmp_path: Path, capsys
 
     assert exit_code == 0
     assert "Resume commands:" in output
-    assert "sla resume --config dummy sess_123 --task \"<your task>\"" in output
+    assert "sla resume --config dummy sess_123" in output
 
 
 def test_resume_command_prints_resume_commands_on_exit(monkeypatch, tmp_path: Path, capsys) -> None:
@@ -359,7 +359,7 @@ def test_resume_command_prints_resume_commands_on_exit(monkeypatch, tmp_path: Pa
     assert exit_code == 0
     assert seen_resume_values == ["sess_seed_001"]
     assert "Resume commands:" in output
-    assert "sla resume --config dummy sess_789 --task \"<your task>\"" in output
+    assert "sla resume --config dummy sess_789" in output
 
 
 def test_conversation_log_path_always_uses_sla_session_id(monkeypatch, tmp_path: Path) -> None:
