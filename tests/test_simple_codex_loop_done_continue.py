@@ -196,6 +196,61 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     assert saved_payload["session"]["entries"][0]["content"] == "retry task"
 
 
+def test_main_route_user_does_not_exit_loop(monkeypatch, tmp_path: Path, capsys) -> None:
+    module = _load_module()
+    prompt_calls = {"count": 0}
+
+    proxy = SimpleNamespace(to_env=lambda: ({}, False))
+    cfg = SimpleNamespace(
+        workers=SimpleNamespace(
+            repo_path=str(tmp_path),
+            codex_bin="codex",
+            model=None,
+            skip_git_repo_check=False,
+            full_auto=False,
+            proxy=proxy,
+        ),
+        manager=SimpleNamespace(
+            models=[],
+            model="gpt-5.4-mini",
+            base_url=None,
+            api_key="test-key",
+            api_key_env=None,
+        ),
+    )
+
+    monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
+    monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
+
+    def _fake_prompt_input(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        if prompt_calls["count"] == 0:
+            prompt_calls["count"] += 1
+            return "hello"
+        raise EOFError
+
+    monkeypatch.setattr(tui_prompts, "prompt_input", _fake_prompt_input)
+    monkeypatch.setattr(
+        module.main_agent_loop.MainAgentLoop,
+        "explain_user_message_plan",
+        lambda self, *, user_message, goal=None: {"route": "user", "content": "Hello from manager."},
+    )
+    monkeypatch.setattr(
+        module,
+        "run_codex_exec",
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("run_codex_exec should not be called")),
+    )
+    monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
+    monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
+
+    monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
+    exit_code = module.main()
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "main agent> Hello from manager." in output
+    assert "No message provided." not in output
+
+
 def test_main_passes_resume_session_id_to_first_round(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
     prompts = iter(["initial task", "exit"])
@@ -796,6 +851,11 @@ def test_main_emits_task_done_notifications(monkeypatch, tmp_path: Path, capsys)
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
     monkeypatch.setattr(module, "OpenAI", lambda **_kwargs: object())
     monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(
+        module.main_agent_loop.MainAgentLoop,
+        "explain_user_message_plan",
+        lambda self, *, user_message, goal=None: {"route": "sub_agent", "content": user_message},
+    )
     monkeypatch.setattr(
         module,
         "run_codex_exec",

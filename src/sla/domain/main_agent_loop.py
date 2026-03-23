@@ -449,13 +449,14 @@ class AgentLoopRunner:
             )
 
         next_message_seed = initial_message_seed
+        had_user_response = False
         try:
             while True:
                 incoming = self._request_render_message("task", next_message_seed)
                 next_message_seed = None
 
                 if incoming.type is RenderToAgentEventType.EXIT:
-                    if not conversation_session.has_rounds():
+                    if not conversation_session.has_rounds() and not had_user_response:
                         self.emit_event("plain_text", {"text": "No message provided."})
                         return {"exit_code": 2, "conversation_log_path": str(conversation_log_path), "latest_session_id": active_session_id}
                     final_status = "stopped_by_user"
@@ -475,13 +476,13 @@ class AgentLoopRunner:
                 exit_code = 1
                 repeated_message_count = 1
                 previous_message = current_message
-                self.emit_event("main_agent_message", {"message": current_message})
+                return_to_task_prompt = False
 
                 if route_value == "user":
-                    self.emit_event("plain_text", {"text": f"[Main Agent -> User] {current_message}"})
-                    final_status = "done"
-                    exit_code = 0
-                    break
+                    self.emit_event("plain_text", {"text": f"main agent> {current_message}"})
+                    had_user_response = True
+                    continue
+                self.emit_event("main_agent_message", {"message": current_message})
 
                 try:
                     while True:
@@ -611,12 +612,11 @@ class AgentLoopRunner:
                                 main_plan = self.main_agent_loop.explain_user_message_plan(user_message=next_goal, goal=goal)
                                 route_value = str(main_plan.get("route") or "user")
                                 current_message = str(main_plan.get("content") or next_goal)
-                                self.emit_event("main_agent_message", {"message": current_message})
                                 if route_value == "user":
-                                    self.emit_event("plain_text", {"text": f"[Main Agent -> User] {current_message}"})
-                                    final_status = "done"
-                                    exit_code = 0
+                                    self.emit_event("plain_text", {"text": f"main agent> {current_message}"})
+                                    had_user_response = True
                                     continue
+                                self.emit_event("main_agent_message", {"message": current_message})
                                 break
                             if final_status == "done":
                                 break
@@ -647,15 +647,19 @@ class AgentLoopRunner:
                             exit_code = 1
                             break
                         if route_value == "user":
-                            self.emit_event("plain_text", {"text": f"[Main Agent -> User] {current_message}"})
-                            final_status = "done"
-                            exit_code = 0
+                            self.emit_event("plain_text", {"text": f"main agent> {current_message}"})
+                            had_user_response = True
+                            return_to_task_prompt = True
                             break
                         self.emit_event("main_agent_message", {"message": current_message})
                         self.main_agent_loop.set_current_message(current_message)
                 except KeyboardInterrupt:
                     self.append_prompt_history("task", self.task_cancelled_history_entry)
                     self.emit_event("plain_text", {"text": "\nLoop interrupted by Ctrl+C. Returning to task prompt."})
+                    session_round_count = 0
+                    continue
+
+                if return_to_task_prompt:
                     session_round_count = 0
                     continue
 
