@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from sla.domain.agent_render_queue import RenderToAgentEventType
 from sla.domain.main_agent_loop import AgentLoopRunner, AgentLoopRunnerCallbacks, MainAgentLoop
 from sla.infrastructure.session_manager import SessionManager
 import sla.domain.main_agent_loop as main_agent_loop_module
@@ -228,3 +229,44 @@ def test_agent_loop_runner_emit_codex_result_events_emits_final_or_stderr() -> N
         ("round_codex_returncode", {"round": 2, "returncode": 1}),
         ("round_codex_stderr_tail", {"round": 2, "stderr_tail": "line1\nline2"}),
     ]
+
+
+def _build_runner_for_push_input_test(push_event) -> AgentLoopRunner:
+    return AgentLoopRunner(
+        main_agent_loop=SimpleNamespace(runtime_config=SimpleNamespace()),
+        queues=SimpleNamespace(push=push_event),
+        port=AgentLoopRunnerCallbacks(
+            request_input=lambda kind: None,
+            run_codex_exec=lambda **kwargs: {},
+            merge_codex_worktree=lambda **kwargs: {},
+            freeze_activity_summary=lambda value: value,
+            new_activity_summary=lambda: {},
+            format_activity_summary=lambda value: str(value),
+            format_token_usage=lambda value: str(value),
+            build_round_messages=lambda message, codex_result, decision: [],
+            resolve_conversation_log_path=lambda **kwargs: "",
+            write_conversation_log=lambda *args, **kwargs: None,
+            append_prompt_history=lambda *args, **kwargs: None,
+            task_cancelled_history_entry="cancelled",
+        ),
+    )
+
+
+def test_agent_loop_runner_push_render_input_treats_merge_with_ascii_semicolon_as_merge() -> None:
+    pushed: list[object] = []
+    runner = _build_runner_for_push_input_test(lambda event: pushed.append(event))
+
+    runner._push_render_input("/merge;")
+
+    assert pushed
+    assert pushed[0].type == RenderToAgentEventType.MERGE
+
+
+def test_agent_loop_runner_push_render_input_treats_merge_with_fullwidth_semicolon_as_merge() -> None:
+    pushed: list[object] = []
+    runner = _build_runner_for_push_input_test(lambda event: pushed.append(event))
+
+    runner._push_render_input("/merge；")
+
+    assert pushed
+    assert pushed[0].type == RenderToAgentEventType.MERGE

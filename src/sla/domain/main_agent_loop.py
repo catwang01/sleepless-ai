@@ -479,7 +479,10 @@ class AgentLoopRunner:
         if raw is None:
             self.queues.push(RenderToAgentEvent.exit())
             return
-        if raw.strip() == "/merge":
+        normalized = raw.strip()
+        while normalized.endswith((";", "；")):
+            normalized = normalized[:-1].rstrip()
+        if normalized == "/merge":
             self.queues.push(RenderToAgentEvent.merge())
             return
         self.queues.push(RenderToAgentEvent.task(raw))

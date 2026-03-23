@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -162,3 +163,33 @@ def test_parse_response_handles_invalid_json_without_raising() -> None:
     parsed = parse_response('{"thinking": "x", }')
 
     assert parsed == {"thinking": "", "text": '{"thinking": "x", }'}
+
+
+def test_chat_with_json_extraction_emits_json_request_and_response(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_create(**kwargs):
+        del kwargs
+        return _mock_response('{"ok": true}')
+
+    fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+    monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
+
+    chat_with_json_extraction(
+        model="gpt-5.4-mini",
+        messages=[{"role": "user", "content": "hello"}],
+    )
+
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert len(lines) >= 2
+
+    request_payload = json.loads(lines[0])
+    response_payload = json.loads(lines[1])
+
+    assert request_payload["event"] == "llm_request"
+    assert request_payload["model"] == "gpt-5.4-mini"
+    assert request_payload["messages"] == [{"role": "user", "content": "hello"}]
+    assert response_payload["event"] == "llm_response"
+    assert response_payload["model"] == "gpt-5.4-mini"
+    assert response_payload["response"]["choices"][0]["message"]["content"] == '{"ok": true}'

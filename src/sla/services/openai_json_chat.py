@@ -65,6 +65,33 @@ def _resolve_chat_callable(client: Any | None = None) -> Any:
     raise AttributeError("Neither chat.completions.chat nor chat.completions.create is available")
 
 
+def _to_jsonable(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(key): _to_jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_to_jsonable(item) for item in value]
+
+    model_dump = getattr(value, "model_dump", None)
+    if callable(model_dump):
+        try:
+            return _to_jsonable(model_dump())
+        except TypeError:
+            pass
+
+    value_dict = getattr(value, "__dict__", None)
+    if isinstance(value_dict, dict):
+        return _to_jsonable(value_dict)
+
+    return str(value)
+
+
+def _emit_llm_json(event: str, payload: dict[str, Any]) -> None:
+    body = {"event": event, **payload}
+    print(json.dumps(body, ensure_ascii=False, default=str))
+
+
 def call_chat_completions(
     *,
     model: str,
@@ -76,7 +103,10 @@ def call_chat_completions(
     request_kwargs: dict[str, Any] = {"model": model, "messages": messages, **kwargs}
     if temperature is not None:
         request_kwargs["temperature"] = temperature
-    return _resolve_chat_callable(client=client)(**request_kwargs)
+    _emit_llm_json("llm_request", {"model": model, "messages": _to_jsonable(messages)})
+    response = _resolve_chat_callable(client=client)(**request_kwargs)
+    _emit_llm_json("llm_response", {"model": model, "response": _to_jsonable(response)})
+    return response
 
 
 def extract_response_text(response: Any) -> str:
