@@ -1,8 +1,17 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
+
+
+def _resolve_windows_powershell() -> str | None:
+    for candidate in ("powershell.exe", "pwsh"):
+        resolved = shutil.which(candidate)
+        if resolved is not None:
+            return resolved
+    return None
 
 
 def validate_desktop_notification_backend() -> str | None:
@@ -13,6 +22,10 @@ def validate_desktop_notification_backend() -> str | None:
     if sys.platform.startswith("linux"):
         if shutil.which("notify-send") is None:
             return "notify-send not found"
+        return None
+    if sys.platform.startswith("win"):
+        if _resolve_windows_powershell() is None:
+            return "powershell not found"
         return None
     return f"unsupported platform: {sys.platform}"
 
@@ -42,11 +55,37 @@ def send_desktop_notification_with_reason(title: str, message: str) -> tuple[boo
         if shutil.which("notify-send") is None:
             return False, "notify-send not found"
         cmd = ["notify-send", safe_title, safe_message]
+    elif sys.platform.startswith("win"):
+        powershell = _resolve_windows_powershell()
+        if powershell is None:
+            return False, "powershell not found"
+        cmd = [
+            powershell,
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "$ErrorActionPreference='Stop';"
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null;"
+            "$title=[System.Security.SecurityElement]::Escape($env:SLA_NOTIFY_TITLE);"
+            "$message=[System.Security.SecurityElement]::Escape($env:SLA_NOTIFY_MESSAGE);"
+            "$xml=@\"<toast><visual><binding template='ToastGeneric'><text>$title</text><text>$message</text></binding></visual></toast>\"@;"
+            "$doc=New-Object Windows.Data.Xml.Dom.XmlDocument;"
+            "$doc.LoadXml($xml);"
+            "$toast=[Windows.UI.Notifications.ToastNotification]::new($doc);"
+            "$notifier=[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('SLA');"
+            "$notifier.Show($toast);",
+        ]
     else:
         return False, f"unsupported platform: {sys.platform}"
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        run_kwargs: dict[str, object] = {"capture_output": True, "text": True, "check": False}
+        if sys.platform.startswith("win"):
+            run_kwargs["env"] = {**os.environ, "SLA_NOTIFY_TITLE": safe_title, "SLA_NOTIFY_MESSAGE": safe_message}
+        result = subprocess.run(cmd, **run_kwargs)
     except OSError as exc:
         return False, str(exc)
 
