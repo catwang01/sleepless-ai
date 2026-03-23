@@ -109,6 +109,50 @@ def test_chat_with_json_extraction_parses_json_from_visible_text_after_think(mon
     assert parsed["data"] == {"to": "user", "message": "hello"}
 
 
+def test_chat_with_json_extraction_parses_json_with_leading_and_trailing_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_create(**kwargs):
+        del kwargs
+        return _mock_response(
+            "I will delegate this now.\n"
+            '{"to":"subagent","message":"Investigate Windows notifications"}\n'
+            "Done."
+        )
+
+    fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+    monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
+
+    parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+
+    assert parsed["data"] == {
+        "to": "subagent",
+        "message": "Investigate Windows notifications",
+    }
+
+
+def test_chat_with_json_extraction_parses_json_with_braces_inside_string(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_create(**kwargs):
+        del kwargs
+        return _mock_response(
+            "prefix text "
+            '{"to":"subagent","message":"Payload includes {example} braces"}'
+            " suffix text"
+        )
+
+    fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+    monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
+
+    parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+
+    assert parsed["data"] == {
+        "to": "subagent",
+        "message": "Payload includes {example} braces",
+    }
+
+
 def test_chat_with_json_extraction_prefers_chat_method_when_available(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

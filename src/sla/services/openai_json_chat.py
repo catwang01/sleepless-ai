@@ -151,8 +151,51 @@ def _parse_json_object_from_text(text: str) -> dict[str, Any] | None:
     try:
         payload = json.loads(stripped)
     except (json.JSONDecodeError, TypeError, ValueError):
-        return None
-    return payload if isinstance(payload, dict) else None
+        payload = None
+    if isinstance(payload, dict):
+        return payload
+
+    in_string = False
+    escape_next = False
+    depth = 0
+    start_index: int | None = None
+
+    for index, char in enumerate(stripped):
+        if in_string:
+            if escape_next:
+                escape_next = False
+                continue
+            if char == "\\":
+                escape_next = True
+                continue
+            if char == '"':
+                in_string = False
+            continue
+
+        if char == '"' and depth > 0:
+            in_string = True
+            continue
+
+        if char == "{":
+            if depth == 0:
+                start_index = index
+            depth += 1
+            continue
+
+        if char == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start_index is not None:
+                candidate = stripped[start_index : index + 1]
+                try:
+                    nested_payload = json.loads(candidate)
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    start_index = None
+                    continue
+                if isinstance(nested_payload, dict):
+                    return nested_payload
+                start_index = None
+
+    return None
 
 
 def chat_with_json_extraction(
