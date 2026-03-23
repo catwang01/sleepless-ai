@@ -656,3 +656,63 @@ def test_main_configures_debug_logging_when_verbose_enabled(monkeypatch) -> None
 
     assert exit_code == 0
     assert captured["level"] == logging.DEBUG
+
+
+def test_configure_logging_filters_third_party_debug_records() -> None:
+    module = _load_module()
+    module._configure_logging(verbose=True)
+    root_logger = module.logging.getLogger()
+    assert root_logger.handlers
+    handler = root_logger.handlers[0]
+
+    external_debug = logging.LogRecord(
+        name="httpx",
+        level=logging.DEBUG,
+        pathname=__file__,
+        lineno=1,
+        msg="external debug",
+        args=(),
+        exc_info=None,
+    )
+    first_party_debug = logging.LogRecord(
+        name="sla.infrastructure.session_store",
+        level=logging.DEBUG,
+        pathname=__file__,
+        lineno=1,
+        msg="first party debug",
+        args=(),
+        exc_info=None,
+    )
+    external_warning = logging.LogRecord(
+        name="httpx",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg="external warning",
+        args=(),
+        exc_info=None,
+    )
+
+    assert bool(handler.filter(external_debug)) is False
+    assert bool(handler.filter(first_party_debug)) is True
+    assert bool(handler.filter(external_warning)) is True
+
+
+def test_configure_logging_allows_simple_codex_loop_debug_records() -> None:
+    module = _load_module()
+    module._configure_logging(verbose=True)
+    root_logger = module.logging.getLogger()
+    assert root_logger.handlers
+    handler = root_logger.handlers[0]
+
+    module_debug = logging.LogRecord(
+        name="simple_codex_loop_module",
+        level=logging.DEBUG,
+        pathname=__file__,
+        lineno=1,
+        msg="module debug",
+        args=(),
+        exc_info=None,
+    )
+
+    assert bool(handler.filter(module_debug)) is True

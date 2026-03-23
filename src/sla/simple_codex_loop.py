@@ -49,6 +49,23 @@ _CODEX_SERVICE = CodexService(subprocess_module=subprocess)
 LOGGER = logging.getLogger(__name__)
 
 
+class _FirstPartyDebugFilter(logging.Filter):
+    _FIRST_PARTY_PREFIXES = ("sla", "simple_codex_loop")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.DEBUG:
+            return True
+        logger_name = (record.name or "").strip()
+        if logger_name == "__main__":
+            return True
+        for prefix in self._FIRST_PARTY_PREFIXES:
+            if logger_name == prefix or logger_name.startswith(f"{prefix}."):
+                return True
+            if prefix == "simple_codex_loop" and logger_name.startswith(f"{prefix}_"):
+                return True
+        return False
+
+
 def _configure_logging(verbose: bool) -> None:
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.WARNING,
@@ -56,6 +73,9 @@ def _configure_logging(verbose: bool) -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
         force=True,
     )
+    root_logger = logging.getLogger()
+    for handler in root_logger.handlers:
+        handler.addFilter(_FirstPartyDebugFilter())
 
 
 def run_codex_exec(
