@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shlex
@@ -28,6 +29,9 @@ PROXY_ENV_KEYS = (
     "ALL_PROXY",
     "NO_PROXY",
 )
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class CodexService:
@@ -76,7 +80,7 @@ class CodexService:
             cmd += ["resume", normalized_resume_session_id, prompt]
         else:
             cmd.append(prompt)
-        logger.debug(cmd)
+        LOGGER.debug(cmd)
         return cmd
 
     def run_exec_once(
