@@ -14,10 +14,40 @@ from ..renderers import TuiConversationRenderer
 from .input import prompt_input
 
 
+_CONVERSATION_API_CACHE_LOCK = threading.Lock()
+_CONVERSATION_API_CACHE: dict[str, tuple[int, bytes]] = {}
+
+
 def resolve_ui_dist_dir(ui_dist_dir: Path | None = None) -> Path:
     if ui_dist_dir is not None:
         return ui_dist_dir.resolve()
     return (Path(__file__).resolve().parents[3] / "frontend" / "dist").resolve()
+
+
+def _load_conversation_api_body(conversation_path: Path) -> tuple[bytes | None, bytes | None]:
+    cache_key = str(conversation_path.resolve())
+    try:
+        stat_result = conversation_path.stat()
+    except OSError:
+        return None, b"conversation log not found"
+    version = int(stat_result.st_mtime_ns)
+
+    with _CONVERSATION_API_CACHE_LOCK:
+        cached = _CONVERSATION_API_CACHE.get(cache_key)
+        if cached is not None and cached[0] == version:
+            return cached[1], None
+
+    try:
+        payload = json.loads(conversation_path.read_text(encoding="utf-8"))
+    except OSError:
+        return None, b"conversation log not found"
+    except json.JSONDecodeError:
+        return None, b"conversation log is invalid JSON"
+
+    body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    with _CONVERSATION_API_CACHE_LOCK:
+        _CONVERSATION_API_CACHE[cache_key] = (version, body)
+    return body, None
 
 
 def resolve_conversation_ui_response(
@@ -28,13 +58,11 @@ def resolve_conversation_ui_response(
     index_path = ui_dist_dir / "index.html"
 
     if request_path == "/api/conversation":
-        if not conversation_path.exists():
-            return HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"conversation log not found"
-        try:
-            payload = json.loads(conversation_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return HTTPStatus.INTERNAL_SERVER_ERROR, "text/plain; charset=utf-8", b"conversation log is invalid JSON"
-        body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        body, error = _load_conversation_api_body(conversation_path)
+        if error is not None:
+            status = HTTPStatus.NOT_FOUND if error == b"conversation log not found" else HTTPStatus.INTERNAL_SERVER_ERROR
+            return status, "text/plain; charset=utf-8", error
+        assert body is not None
         return HTTPStatus.OK, "application/json; charset=utf-8", body
 
     if not index_path.exists():

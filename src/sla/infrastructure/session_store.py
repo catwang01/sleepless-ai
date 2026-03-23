@@ -57,7 +57,7 @@ def read_latest_session_id_from_conversation_log(path: Path) -> str | None:
     return SessionRef.load_session_id_from_conversation_log(path)
 
 
-def _normalize_worktree_session(value: Any) -> dict[str, Any] | None:
+def normalize_worktree_session(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
     path_value = value.get("path")
@@ -90,11 +90,11 @@ def read_latest_worktree_session_from_conversation_log(path: Path) -> dict[str, 
         current_path = system_state.get("current_worktree_path")
         worktrees = system_state.get("worktrees")
         if isinstance(current_path, str) and current_path.strip() and isinstance(worktrees, dict):
-            current_worktree = _normalize_worktree_session(worktrees.get(current_path))
+            current_worktree = normalize_worktree_session(worktrees.get(current_path))
             if current_worktree is not None:
                 return current_worktree
 
-    top_level = _normalize_worktree_session(payload.get("worktree_session"))
+    top_level = normalize_worktree_session(payload.get("worktree_session"))
     if top_level is not None:
         return top_level
 
@@ -102,7 +102,7 @@ def read_latest_worktree_session_from_conversation_log(path: Path) -> dict[str, 
     if isinstance(session, dict):
         metadata = session.get("metadata")
         if isinstance(metadata, dict):
-            from_metadata = _normalize_worktree_session(metadata.get("active_worktree_session"))
+            from_metadata = normalize_worktree_session(metadata.get("active_worktree_session"))
             if from_metadata is not None:
                 return from_metadata
 
@@ -168,6 +168,7 @@ __all__ = [
     "read_latest_session_ref_from_conversation_log",
     "read_latest_session_id_from_conversation_log",
     "read_latest_worktree_session_from_conversation_log",
+    "normalize_worktree_session",
     "resolve_session_data_path",
     "resolve_resume_session_data_path",
     "resolve_resume_session_id",

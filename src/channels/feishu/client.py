@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
 
@@ -10,6 +11,10 @@ from channels.feishu.models import TokenResponse
 
 class FeishuClientError(RuntimeError):
     pass
+
+
+RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 
 
 class FeishuClient:
@@ -40,6 +45,14 @@ class FeishuClient:
         json_body: dict[str, Any] | None = None,
         params: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        normalized_method = (method or "").strip().upper()
+        if normalized_method not in HTTP_METHODS:
+            raise FeishuClientError(f"unsupported HTTP method: {method}")
+        request_url = (url or "").strip()
+        parsed = urlparse(request_url)
+        if parsed.scheme not in {"https", "http"} or not parsed.netloc:
+            raise FeishuClientError("url must be an absolute http(s) URL")
+
         attempt = 0
         last_error: Exception | None = None
 
@@ -47,15 +60,15 @@ class FeishuClient:
             attempt += 1
             try:
                 response = self.session.request(
-                    method=method,
-                    url=url,
+                    method=normalized_method,
+                    url=request_url,
                     headers=headers,
                     json=json_body,
                     params=params,
                     timeout=self.timeout,
                 )
 
-                if response.status_code in {429, 500, 502, 503, 504}:
+                if response.status_code in RETRYABLE_STATUS_CODES:
                     if attempt >= self.max_retries:
                         raise FeishuClientError(
                             f"request failed after retries: HTTP {response.status_code}, body={response.text}"
@@ -95,4 +108,3 @@ class FeishuClient:
 
     def _sleep_before_retry(self, attempt: int) -> None:
         time.sleep(self.retry_backoff * attempt)
-

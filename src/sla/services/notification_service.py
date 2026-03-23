@@ -101,6 +101,37 @@ def _run_notification_command(cmd: list[str], *, env: dict[str, str] | None = No
     return run_callable(cmd, **filtered_kwargs)
 
 
+def _build_notification_command(*, title: str, message: str) -> tuple[list[str] | None, str | None, dict[str, str] | None]:
+    if sys.platform == "darwin":
+        terminal_notifier = shutil.which("terminal-notifier")
+        if terminal_notifier is None:
+            return None, "terminal-notifier not found; install with: brew install terminal-notifier", None
+        cmd = [
+            terminal_notifier,
+            "-title",
+            title,
+            "-message",
+            message,
+            "-sound",
+            "default",
+        ]
+        return cmd, None, None
+
+    if sys.platform.startswith("linux"):
+        if shutil.which("notify-send") is None:
+            return None, "notify-send not found", None
+        return ["notify-send", title, message], None, None
+
+    if sys.platform.startswith("win"):
+        powershell = _resolve_windows_powershell()
+        if powershell is None:
+            return None, "powershell not found", None
+        env = {**os.environ, "SLA_NOTIFY_TITLE": title, "SLA_NOTIFY_MESSAGE": message}
+        return _windows_toast_command(powershell=powershell), None, env
+
+    return None, f"unsupported platform: {sys.platform}", None
+
+
 def send_desktop_notification_with_reason(title: str, message: str) -> tuple[bool, str | None]:
     safe_title = (title or "").strip() or "SLA"
     safe_message = (message or "").strip() or "Task completed."
@@ -110,35 +141,11 @@ def send_desktop_notification_with_reason(title: str, message: str) -> tuple[boo
         LOGGER.warning("Desktop notification backend unavailable on %s: %s", sys.platform, backend_error)
         return False, backend_error
 
-    if sys.platform == "darwin":
-        terminal_notifier = shutil.which("terminal-notifier")
-        if terminal_notifier is None:
-            return False, "terminal-notifier not found; install with: brew install terminal-notifier"
-        cmd = [
-            terminal_notifier,
-            "-title",
-            safe_title,
-            "-message",
-            safe_message,
-            "-sound",
-            "default",
-        ]
-    elif sys.platform.startswith("linux"):
-        if shutil.which("notify-send") is None:
-            return False, "notify-send not found"
-        cmd = ["notify-send", safe_title, safe_message]
-    elif sys.platform.startswith("win"):
-        powershell = _resolve_windows_powershell()
-        if powershell is None:
-            return False, "powershell not found"
-        cmd = _windows_toast_command(powershell=powershell)
-    else:
-        return False, f"unsupported platform: {sys.platform}"
+    cmd, error, env = _build_notification_command(title=safe_title, message=safe_message)
+    if error is not None or cmd is None:
+        return False, error or "notification command unavailable"
 
     try:
-        env: dict[str, str] | None = None
-        if sys.platform.startswith("win"):
-            env = {**os.environ, "SLA_NOTIFY_TITLE": safe_title, "SLA_NOTIFY_MESSAGE": safe_message}
         LOGGER.info("Sending desktop notification on %s using backend command: %s", sys.platform, cmd[0])
         result = _run_notification_command(cmd, env=env)
     except OSError as exc:

@@ -59,6 +59,43 @@ def test_feishu_client_raise_when_retries_exhausted(monkeypatch: pytest.MonkeyPa
         client.request_json("POST", "https://example.com/hook", json_body={"foo": "bar"})
 
 
+def test_feishu_client_rejects_unsupported_http_method() -> None:
+    class DummySession:
+        def request(self, **kwargs):  # noqa: ANN003
+            raise AssertionError("request should not be called for invalid method")
+
+    client = FeishuClient(session=DummySession())
+
+    with pytest.raises(FeishuClientError, match="unsupported HTTP method"):
+        client.request_json("TRACE", "https://example.com/hook")
+
+
+def test_feishu_client_rejects_non_absolute_url() -> None:
+    class DummySession:
+        def request(self, **kwargs):  # noqa: ANN003
+            raise AssertionError("request should not be called for invalid URL")
+
+    client = FeishuClient(session=DummySession())
+
+    with pytest.raises(FeishuClientError, match=r"absolute http\(s\) URL"):
+        client.request_json("POST", "/open-apis/im/v1/messages")
+
+
+def test_feishu_client_normalizes_http_method_before_request() -> None:
+    seen_methods: list[str] = []
+
+    class DummySession:
+        def request(self, **kwargs):  # noqa: ANN003
+            seen_methods.append(kwargs["method"])
+            return _resp(payload={"code": 0, "msg": "ok"})
+
+    client = FeishuClient(session=DummySession())
+    result = client.request_json("post", "https://example.com/hook")
+
+    assert result["code"] == 0
+    assert seen_methods == ["POST"]
+
+
 def test_feishu_bot_webhook_send_success() -> None:
     calls: list[dict] = []
 
@@ -112,4 +149,3 @@ async def test_feishu_bot_async_send_webhook_text() -> None:
     bot = FeishuBot(webhook_url="https://example.com/hook", client=FeishuClient(session=DummySession()))
     result = await bot.asend_webhook_text("hello async")
     assert result["code"] == 0
-

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from sla.infrastructure.session_store import (
+    normalize_worktree_session,
     read_latest_session_ref_from_conversation_log,
     read_latest_worktree_session_from_conversation_log,
     resolve_resume_session_data_path,
@@ -81,6 +82,43 @@ def test_conversation_ui_serves_api_and_static_assets(tmp_path: Path) -> None:
     )
     assert status == 200
     assert "<div id='root'></div>" in body.decode("utf-8")
+
+
+def test_conversation_ui_api_cache_refreshes_on_file_change(tmp_path: Path) -> None:
+    conversation_path = tmp_path / "conversation.json"
+    conversation_path.write_text(json.dumps({"goal": "v1"}), encoding="utf-8")
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html></html>", encoding="utf-8")
+
+    status, _, body = tui_viewer.resolve_conversation_ui_response(
+        request_path="/api/conversation",
+        conversation_path=conversation_path,
+        ui_dist_dir=dist_dir,
+    )
+    assert status == 200
+    assert json.loads(body.decode("utf-8"))["goal"] == "v1"
+
+    conversation_path.write_text(json.dumps({"goal": "v2"}), encoding="utf-8")
+    status, _, body = tui_viewer.resolve_conversation_ui_response(
+        request_path="/api/conversation",
+        conversation_path=conversation_path,
+        ui_dist_dir=dist_dir,
+    )
+    assert status == 200
+    assert json.loads(body.decode("utf-8"))["goal"] == "v2"
+
+
+def test_normalize_worktree_session_trims_fields_and_optional_session_id() -> None:
+    normalized = normalize_worktree_session({"path": " /tmp/w ", "branch": " main ", "session_id": " sess-1 "})
+
+    assert normalized == {"path": "/tmp/w", "branch": "main", "session_id": "sess-1"}
+
+
+def test_normalize_worktree_session_rejects_invalid_payload() -> None:
+    assert normalize_worktree_session(None) is None
+    assert normalize_worktree_session({"path": "", "branch": "main"}) is None
+    assert normalize_worktree_session({"path": "/tmp/w", "branch": ""}) is None
 
 
 def test_resolve_conversation_log_path_supports_session_placeholder() -> None:

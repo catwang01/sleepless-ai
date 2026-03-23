@@ -11,6 +11,7 @@ from sla.domain.agent_loop import AgentLoop
 from sla.domain.entities.session import Session, SessionStatus, WorktreeInfo
 from sla.domain.main_agent_loop import AgentLoopRunner, AgentLoopRunnerCallbacks, MainAgentLoop
 from sla.infrastructure.session_manager import SessionManager
+from sla.infrastructure.session_store import normalize_worktree_session
 from sla.models.runtime_config import RuntimeConfig
 from sla.presentation.tui.event_observer import TuiEventObserver
 from sla.services.in_memory_agent_render_queue import InMemoryAgentRenderQueue
@@ -103,24 +104,6 @@ class DefaultAgentLoop(AgentLoop):
         active_session_id: str | None = None
         initial_worktree_session: dict[str, Any] | None = None
 
-        def _normalize_worktree_session(value: Any) -> dict[str, Any] | None:
-            if not isinstance(value, dict):
-                return None
-            path_value = value.get("path")
-            branch_value = value.get("branch")
-            if not isinstance(path_value, str) or not path_value.strip():
-                return None
-            if not isinstance(branch_value, str) or not branch_value.strip():
-                return None
-            normalized: dict[str, Any] = {
-                "path": path_value.strip(),
-                "branch": branch_value.strip(),
-            }
-            session_id = SessionManager.normalize_session_id(value.get("session_id"))
-            if session_id:
-                normalized["session_id"] = session_id
-            return normalized
-
         def _build_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> list[str]:
             quoted_config = shlex.quote(config_path)
             quoted_log_path = shlex.quote(str(conversation_log_path))
@@ -176,7 +159,7 @@ class DefaultAgentLoop(AgentLoop):
             return 2
 
         active_session_id = SessionManager.normalize_session_id(self.resolve_resume_session_id(runtime.resume))
-        initial_worktree_session = _normalize_worktree_session(self.resolve_resume_worktree_session(runtime.resume))
+        initial_worktree_session = normalize_worktree_session(self.resolve_resume_worktree_session(runtime.resume))
         if initial_worktree_session is None and active_session_id:
             persisted = session_repository.load(active_session_id)
             if persisted is not None and persisted.status is SessionStatus.ACTIVE and persisted.worktree is not None:
@@ -239,7 +222,7 @@ class DefaultAgentLoop(AgentLoop):
         )
 
         latest_session_id = SessionManager.normalize_session_id(result.get("latest_session_id")) or active_session_id
-        final_worktree_session = _normalize_worktree_session(result.get("worktree_session"))
+        final_worktree_session = normalize_worktree_session(result.get("worktree_session"))
         if latest_session_id:
             persisted_existing = session_repository.load(latest_session_id)
             created_at = persisted_existing.created_at if persisted_existing is not None else None

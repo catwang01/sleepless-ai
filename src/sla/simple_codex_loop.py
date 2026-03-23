@@ -30,6 +30,7 @@ from sla.domain.commit_message_policy import (
 )
 from sla.domain.repositories.session_repository import SessionRepository
 from sla.infrastructure.session_store import (
+    normalize_worktree_session,
     resolve_conversation_log_path,
     resolve_resume_session_id,
     write_conversation_log,
@@ -197,18 +198,13 @@ def run_codex_exec(
 
 
 def _resolve_active_worktree_session(worktree_session: dict[str, Any] | None) -> dict[str, Any] | None:
-    if worktree_session is None:
+    normalized = normalize_worktree_session(worktree_session)
+    if normalized is None:
         return None
-    path_value = worktree_session.get("path")
-    branch = worktree_session.get("branch")
-    if not isinstance(path_value, str) or not path_value.strip():
-        return None
-    if not isinstance(branch, str) or not branch.strip():
-        return None
-    worktree_path = Path(path_value)
+    worktree_path = Path(normalized["path"])
     if not worktree_path.exists() or not worktree_path.is_dir():
         return None
-    return worktree_session
+    return normalized
 
 
 def _worktree_session_changed(worktree_session: dict[str, Any] | None, *, resume_session_id: str | None) -> bool:
