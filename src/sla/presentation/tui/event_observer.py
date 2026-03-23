@@ -89,8 +89,11 @@ class TuiEventObserver(AgentRenderObserver):
 
             title = "SLA"
             message = "Task is done."
-            send_desktop_notification_with_reason(title=title, message=message)
-            return rendered
+            sent, reason = send_desktop_notification_with_reason(title=title, message=message)
+            if sent:
+                return f"{rendered}\n[Notification] sent: {title} - {message}"
+            detail = reason or "unknown error"
+            return f"{rendered}\n[Notification] failed: {detail}"
         if event == "judge_user_prompt":
             return f"\n[Judge -> User] {payload.get('prompt') or ''}"
         if event == "conversation_log_written":

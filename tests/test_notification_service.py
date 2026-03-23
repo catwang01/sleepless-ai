@@ -107,5 +107,8 @@ def test_send_desktop_notification_on_windows_uses_powershell(monkeypatch) -> No
         "Bypass",
         "-Command",
     ]
+    command_script = seen_cmd[0][6]
+    assert "$xml=@\"\n" in command_script
+    assert "\n\"@;" in command_script
     assert seen_env[0]["SLA_NOTIFY_TITLE"] == "title"
     assert seen_env[0]["SLA_NOTIFY_MESSAGE"] == "message"

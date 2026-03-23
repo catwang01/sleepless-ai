@@ -885,7 +885,7 @@ def test_main_emits_task_done_notifications(monkeypatch, tmp_path: Path, capsys)
 
     assert exit_code == 0
     assert "[Toast]" not in output
-    assert "[Notification]" not in output
+    assert "[Notification] sent: SLA - Task is done." in output
     assert seen_desktop_notifications == [("SLA", "Task is done.")]
 
 def test_main_routes_judge_next_task_through_main_agent_before_codex(monkeypatch, tmp_path: Path) -> None:
