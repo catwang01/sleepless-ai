@@ -1,11 +1,38 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
 from sla.config import resolve_commit_message_model
+
+
+def _resolve_codex_bin(raw_value: str | None) -> str:
+    """
+    Resolve the codex binary path.
+
+    - If the value includes path components (absolute or contains separators), ensure it exists.
+    - Otherwise, look it up on PATH via shutil.which.
+    """
+    if raw_value is None:
+        raise ValueError("codex_bin is required; provide --codex-bin or set config.workers.codex_bin.")
+    candidate = raw_value.strip()
+    if not candidate:
+        raise ValueError("codex_bin is required; provide --codex-bin or set config.workers.codex_bin.")
+
+    path_candidate = Path(candidate).expanduser()
+    has_path_component = path_candidate.is_absolute() or path_candidate.name != candidate
+    if has_path_component:
+        if path_candidate.exists():
+            return str(path_candidate.resolve())
+        raise FileNotFoundError(f"codex binary '{candidate}' not found at {path_candidate}")
+
+    resolved = shutil.which(candidate)
+    if resolved:
+        return str(Path(resolved))
+    raise FileNotFoundError(f"codex binary '{candidate}' not found on PATH; set --codex-bin or config.workers.codex_bin.")
 
 
 class RuntimeConfig(BaseModel):
@@ -56,10 +83,11 @@ class RuntimeConfig(BaseModel):
         )
         notification_cfg = getattr(config, "notification", None)
         notifications_enabled = bool(getattr(notification_cfg, "enabled", True))
+        codex_bin = _resolve_codex_bin(args.codex_bin or config.workers.codex_bin)
         return cls(
             config_path=args.config,
             repo_path=Path(args.repo_path or config.workers.repo_path).resolve(),
-            codex_bin=args.codex_bin or config.workers.codex_bin,
+            codex_bin=codex_bin,
             codex_model=args.codex_model if args.codex_model is not None else config.workers.model,
             skip_git_repo_check=config.workers.skip_git_repo_check,
             full_auto=config.workers.full_auto,
