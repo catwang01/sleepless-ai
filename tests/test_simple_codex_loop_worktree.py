@@ -1058,7 +1058,7 @@ def test_run_codex_exec_uses_resume_session_id(monkeypatch, tmp_path: Path) -> N
     assert result["returncode"] == 0
     resume_idx = seen_cmd.index("resume")
     assert seen_cmd[resume_idx + 1] == "sess_prev_001"
-    assert seen_cmd[resume_idx + 2] == "continue task"
+    assert seen_cmd[resume_idx + 2] == "-"
 
 
 def test_run_codex_exec_falls_back_to_resume_session_id_when_output_missing(monkeypatch, tmp_path: Path) -> None:

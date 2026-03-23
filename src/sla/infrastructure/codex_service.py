@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import inspect
 import logging
 import os
 import re
@@ -77,9 +78,9 @@ class CodexService:
             cmd += ["-m", model]
         normalized_resume_session_id = CodexService._normalize_session_id(resume_session_id, require_uuid=False)
         if normalized_resume_session_id:
-            cmd += ["resume", normalized_resume_session_id, prompt]
+            cmd += ["resume", normalized_resume_session_id, "-"]
         else:
-            cmd.append(prompt)
+            cmd.append("-")
         LOGGER.debug(cmd)
         return cmd
 
@@ -90,6 +91,7 @@ class CodexService:
         cwd: Path,
         timeout: int,
         env: dict[str, str],
+        stdin_text: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         try:
             return self._subprocess.run(
@@ -100,6 +102,7 @@ class CodexService:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                input=stdin_text,
                 timeout=timeout,
                 env=env,
             )
@@ -118,19 +121,34 @@ class CodexService:
         cwd: Path,
         timeout: int,
         env: dict[str, str],
+        stdin_text: str | None = None,
         on_stdout_line: Optional[Callable[[str], None]] = None,
         on_stderr_line: Optional[Callable[[str], None]] = None,
     ) -> tuple[int, str, str]:
+        popen_kwargs_candidates: dict[str, Any] = {
+            "cwd": cwd,
+            "stdout": self._subprocess.PIPE,
+            "stderr": self._subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "bufsize": 1,
+            "env": env,
+        }
+        popen_signature = inspect.signature(self._subprocess.Popen)
+        accepts_var_kwargs = any(
+            parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in popen_signature.parameters.values()
+        )
+        popen_kwargs: dict[str, Any] = {}
+        for key, value in popen_kwargs_candidates.items():
+            if accepts_var_kwargs or key in popen_signature.parameters:
+                popen_kwargs[key] = value
+        if stdin_text is not None and (accepts_var_kwargs or "stdin" in popen_signature.parameters):
+            popen_kwargs["stdin"] = self._subprocess.PIPE
         proc = self._subprocess.Popen(
             cmd,
-            cwd=cwd,
-            stdout=self._subprocess.PIPE,
-            stderr=self._subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-            env=env,
+            **popen_kwargs,
         )
         stdout_chunks: list[str] = []
         stderr_chunks: list[str] = []
@@ -155,6 +173,14 @@ class CodexService:
         out_thread.start()
         err_thread.start()
 
+        stdin_stream = getattr(proc, "stdin", None)
+        if stdin_text is not None and stdin_stream is not None:
+            stdin_stream.write(stdin_text)
+            if not stdin_text.endswith("\n"):
+                stdin_stream.write("\n")
+            stdin_stream.flush()
+            stdin_stream.close()
+
         returncode: int
         try:
             returncode = proc.wait(timeout=timeout)
@@ -169,6 +195,8 @@ class CodexService:
                 proc.stdout.close()
             if proc.stderr is not None:
                 proc.stderr.close()
+            if stdin_stream is not None:
+                stdin_stream.close()
         return returncode, "".join(stdout_chunks), "".join(stderr_chunks)
 
     @staticmethod

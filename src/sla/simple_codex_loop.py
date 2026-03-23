@@ -150,6 +150,7 @@ def run_codex_exec(
             cwd=run_repo_path,
             timeout=timeout_seconds,
             env=env,
+            stdin_text=task,
             on_stdout_line=_emit_stdout,
             on_stderr_line=_emit_stderr,
         )
