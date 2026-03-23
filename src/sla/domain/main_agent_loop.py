@@ -4,7 +4,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 
 from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentEvent, RenderToAgentEventType
@@ -280,6 +280,113 @@ class MainAgentLoop:
         return self.codex_session_manager.get_recent(count if count is not None else self.codex_session_limit)
 
 
+class AgentLoopRunnerPort(Protocol):
+    task_cancelled_history_entry: str
+
+    def request_input(self, kind: str) -> str | None: ...
+
+    def emit_event(self, event: str, payload: dict[str, Any] | None = None) -> None: ...
+
+    def run_codex_exec(self, **kwargs: Any) -> dict[str, Any]: ...
+
+    def merge_codex_worktree(self, **kwargs: Any) -> dict[str, Any]: ...
+
+    def freeze_activity_summary(self, value: Any) -> Any: ...
+
+    def new_activity_summary(self) -> Any: ...
+
+    def format_activity_summary(self, value: Any) -> str: ...
+
+    def format_token_usage(self, value: Any) -> str: ...
+
+    def build_round_messages(
+        self,
+        message: str,
+        codex_result: dict[str, Any],
+        decision: dict[str, Any],
+    ) -> list[dict[str, Any]]: ...
+
+    def resolve_conversation_log_path(self, **kwargs: Any) -> Path: ...
+
+    def write_conversation_log(self, path: Path, payload: dict[str, Any]) -> None: ...
+
+    def append_prompt_history(self, prompt_type: str, entry: str) -> None: ...
+
+
+class AgentLoopRunnerCallbacks:
+    def __init__(
+        self,
+        *,
+        request_input: Any,
+        emit_event: Any,
+        run_codex_exec: Any,
+        merge_codex_worktree: Any,
+        freeze_activity_summary: Any,
+        new_activity_summary: Any,
+        format_activity_summary: Any,
+        format_token_usage: Any,
+        build_round_messages: Any,
+        resolve_conversation_log_path: Any,
+        write_conversation_log: Any,
+        append_prompt_history: Any,
+        task_cancelled_history_entry: str,
+    ) -> None:
+        self._request_input = request_input
+        self._emit_event = emit_event
+        self._run_codex_exec = run_codex_exec
+        self._merge_codex_worktree = merge_codex_worktree
+        self._freeze_activity_summary = freeze_activity_summary
+        self._new_activity_summary = new_activity_summary
+        self._format_activity_summary = format_activity_summary
+        self._format_token_usage = format_token_usage
+        self._build_round_messages = build_round_messages
+        self._resolve_conversation_log_path = resolve_conversation_log_path
+        self._write_conversation_log = write_conversation_log
+        self._append_prompt_history = append_prompt_history
+        self.task_cancelled_history_entry = task_cancelled_history_entry
+
+    def request_input(self, kind: str) -> str | None:
+        return self._request_input(kind)
+
+    def emit_event(self, event: str, payload: dict[str, Any] | None = None) -> None:
+        self._emit_event(event, payload if payload is not None else {})
+
+    def run_codex_exec(self, **kwargs: Any) -> dict[str, Any]:
+        return self._run_codex_exec(**kwargs)
+
+    def merge_codex_worktree(self, **kwargs: Any) -> dict[str, Any]:
+        return self._merge_codex_worktree(**kwargs)
+
+    def freeze_activity_summary(self, value: Any) -> Any:
+        return self._freeze_activity_summary(value)
+
+    def new_activity_summary(self) -> Any:
+        return self._new_activity_summary()
+
+    def format_activity_summary(self, value: Any) -> str:
+        return self._format_activity_summary(value)
+
+    def format_token_usage(self, value: Any) -> str:
+        return self._format_token_usage(value)
+
+    def build_round_messages(
+        self,
+        message: str,
+        codex_result: dict[str, Any],
+        decision: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        return self._build_round_messages(message, codex_result, decision)
+
+    def resolve_conversation_log_path(self, **kwargs: Any) -> Path:
+        return Path(self._resolve_conversation_log_path(**kwargs))
+
+    def write_conversation_log(self, path: Path, payload: dict[str, Any]) -> None:
+        self._write_conversation_log(path, payload)
+
+    def append_prompt_history(self, prompt_type: str, entry: str) -> None:
+        self._append_prompt_history(prompt_type, entry)
+
+
 def _extract_total_tokens(usage: Any) -> int:
     if not isinstance(usage, dict):
         return 0
@@ -299,35 +406,26 @@ class AgentLoopRunner:
         *,
         main_agent_loop: MainAgentLoop,
         queues: AgentRenderQueue,
-        request_input: Any,
-        emit_event: Any,
-        run_codex_exec: Any,
-        merge_codex_worktree: Any,
-        freeze_activity_summary: Any,
-        new_activity_summary: Any,
-        format_activity_summary: Any,
-        format_token_usage: Any,
-        build_round_messages: Any,
-        resolve_conversation_log_path: Any,
-        write_conversation_log: Any,
-        append_prompt_history: Any,
-        task_cancelled_history_entry: str,
+        port: "AgentLoopRunnerPort",
     ) -> None:
         self.main_agent_loop = main_agent_loop
         self.queues = queues
-        self.request_input = request_input
-        self.emit_event = emit_event
-        self.run_codex_exec = run_codex_exec
-        self.merge_codex_worktree = merge_codex_worktree
-        self.freeze_activity_summary = freeze_activity_summary
-        self.new_activity_summary = new_activity_summary
-        self.format_activity_summary = format_activity_summary
-        self.format_token_usage = format_token_usage
-        self.build_round_messages = build_round_messages
-        self.resolve_conversation_log_path = resolve_conversation_log_path
-        self.write_conversation_log = write_conversation_log
-        self.append_prompt_history = append_prompt_history
-        self.task_cancelled_history_entry = task_cancelled_history_entry
+        self.port = port
+
+        # Keep local bindings to reduce call-site churn and preserve current behavior.
+        self.request_input = port.request_input
+        self.emit_event = port.emit_event
+        self.run_codex_exec = port.run_codex_exec
+        self.merge_codex_worktree = port.merge_codex_worktree
+        self.freeze_activity_summary = port.freeze_activity_summary
+        self.new_activity_summary = port.new_activity_summary
+        self.format_activity_summary = port.format_activity_summary
+        self.format_token_usage = port.format_token_usage
+        self.build_round_messages = port.build_round_messages
+        self.resolve_conversation_log_path = port.resolve_conversation_log_path
+        self.write_conversation_log = port.write_conversation_log
+        self.append_prompt_history = port.append_prompt_history
+        self.task_cancelled_history_entry = port.task_cancelled_history_entry
 
     @staticmethod
     def _extract_next_message(decision: dict[str, Any]) -> str:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from sla.domain.main_agent_loop import AgentLoopRunner, MainAgentLoop
+from sla.domain.main_agent_loop import AgentLoopRunner, AgentLoopRunnerCallbacks, MainAgentLoop
 from sla.infrastructure.session_manager import SessionManager
 import sla.domain.main_agent_loop as main_agent_loop_module
 
@@ -214,19 +214,21 @@ def test_agent_loop_runner_emit_codex_result_events_emits_final_or_stderr() -> N
     runner = AgentLoopRunner(
         main_agent_loop=SimpleNamespace(runtime_config=SimpleNamespace()),
         queues=SimpleNamespace(),
-        request_input=lambda kind: None,
-        emit_event=lambda event, payload: events.append((event, payload)),
-        run_codex_exec=lambda **kwargs: {},
-        merge_codex_worktree=lambda **kwargs: {},
-        freeze_activity_summary=lambda value: value,
-        new_activity_summary=lambda: {},
-        format_activity_summary=lambda value: str(value),
-        format_token_usage=lambda value: str(value),
-        build_round_messages=lambda message, codex_result, decision: [],
-        resolve_conversation_log_path=lambda **kwargs: "",
-        write_conversation_log=lambda *args, **kwargs: None,
-        append_prompt_history=lambda *args, **kwargs: None,
-        task_cancelled_history_entry="cancelled",
+        port=AgentLoopRunnerCallbacks(
+            request_input=lambda kind: None,
+            emit_event=lambda event, payload: events.append((event, payload)),
+            run_codex_exec=lambda **kwargs: {},
+            merge_codex_worktree=lambda **kwargs: {},
+            freeze_activity_summary=lambda value: value,
+            new_activity_summary=lambda: {},
+            format_activity_summary=lambda value: str(value),
+            format_token_usage=lambda value: str(value),
+            build_round_messages=lambda message, codex_result, decision: [],
+            resolve_conversation_log_path=lambda **kwargs: "",
+            write_conversation_log=lambda *args, **kwargs: None,
+            append_prompt_history=lambda *args, **kwargs: None,
+            task_cancelled_history_entry="cancelled",
+        ),
     )
 
     runner._emit_codex_result_events(

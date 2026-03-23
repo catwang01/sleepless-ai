@@ -7,7 +7,7 @@ from typing import Any
 
 from sla.domain.agent_loop import AgentLoop
 from sla.domain.entities.session import Session, SessionStatus, WorktreeInfo
-from sla.domain.main_agent_loop import AgentLoopRunner, MainAgentLoop
+from sla.domain.main_agent_loop import AgentLoopRunner, AgentLoopRunnerCallbacks, MainAgentLoop
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
 from sla.presentation.tui.event_observer import TuiEventObserver
@@ -252,19 +252,21 @@ class DefaultAgentLoop(AgentLoop):
         runner = AgentLoopRunner(
             main_agent_loop=main_agent_loop,
             queues=queues,
-            request_input=_request_input,
-            emit_event=_emit_event,
-            run_codex_exec=self.run_codex_exec,
-            merge_codex_worktree=self.merge_codex_worktree,
-            freeze_activity_summary=self.freeze_activity_summary,
-            new_activity_summary=self.new_activity_summary,
-            format_activity_summary=self.format_activity_summary,
-            format_token_usage=self.format_token_usage,
-            build_round_messages=self.build_round_messages,
-            resolve_conversation_log_path=self.resolve_conversation_log_path,
-            write_conversation_log=self.write_conversation_log,
-            append_prompt_history=self.append_prompt_history,
-            task_cancelled_history_entry=self.task_cancelled_history_entry,
+            port=AgentLoopRunnerCallbacks(
+                request_input=_request_input,
+                emit_event=_emit_event,
+                run_codex_exec=self.run_codex_exec,
+                merge_codex_worktree=self.merge_codex_worktree,
+                freeze_activity_summary=self.freeze_activity_summary,
+                new_activity_summary=self.new_activity_summary,
+                format_activity_summary=self.format_activity_summary,
+                format_token_usage=self.format_token_usage,
+                build_round_messages=self.build_round_messages,
+                resolve_conversation_log_path=self.resolve_conversation_log_path,
+                write_conversation_log=self.write_conversation_log,
+                append_prompt_history=self.append_prompt_history,
+                task_cancelled_history_entry=self.task_cancelled_history_entry,
+            ),
         )
 
         result = runner.run(
