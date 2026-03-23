@@ -15,20 +15,29 @@ from sla.services.in_memory_agent_render_queue import InMemoryAgentRenderQueue
 from sla.services.notification_service import validate_desktop_notification_backend
 
 
-def build_main_agent_system_prompt(*, base_prompt: str, repo_path: Path) -> str:
+def _load_dot_sla_agents_prompt(*, repo_path: Path) -> str | None:
     candidate = repo_path / ".sla" / "AGENTS.md"
     if not candidate.exists() or not candidate.is_file():
-        return base_prompt
+        return None
 
     try:
         agents_content = candidate.read_text(encoding="utf-8").strip()
     except OSError:
-        return base_prompt
+        return None
 
     if not agents_content:
-        return base_prompt
+        return None
 
-    return f"{agents_content}\n\n{base_prompt}"
+    return agents_content
+
+
+def build_main_agent_system_prompt(*, base_prompt: str, repo_path: Path) -> str:
+    del repo_path
+    return base_prompt
+
+
+def load_agents_system_prompt(*, repo_path: Path) -> str | None:
+    return _load_dot_sla_agents_prompt(repo_path=repo_path)
 
 
 class DefaultAgentLoop(AgentLoop):
@@ -180,11 +189,13 @@ class DefaultAgentLoop(AgentLoop):
             base_prompt=self.main_agent_system_prompt,
             repo_path=runtime.repo_path,
         )
+        agents_system_prompt = load_agents_system_prompt(repo_path=runtime.repo_path)
 
         main_agent_loop = MainAgentLoop(
             client=client,
             manager_model=runtime.manager_model,
             system_prompt=system_prompt,
+            agents_system_prompt=agents_system_prompt,
             judge_model=runtime.judge_model,
             judge_next_step=self.judge_next_step,
             runtime_config=runtime,

@@ -1152,10 +1152,10 @@ def test_judge_next_step_injects_main_agent_history_into_messages() -> None:
     assert decision["done"] is True
     sent_messages = captured["messages"]
     assert isinstance(sent_messages, list)
-    assert sent_messages[0]["role"] == "system"
-    assert sent_messages[1] == {"role": "user", "content": "u1"}
-    assert sent_messages[2] == {"role": "assistant", "content": "a1"}
-    assert sent_messages[3]["role"] == "user"
-    assert '"goal": "goal"' in sent_messages[3]["content"]
-    assert '"last_task": "task"' in sent_messages[3]["content"]
+    assert sent_messages[0] == {"role": "user", "content": "u1"}
+    assert sent_messages[1] == {"role": "assistant", "content": "a1"}
+    assert sent_messages[2]["role"] == "user"
+    assert '"goal": "goal"' in sent_messages[2]["content"]
+    assert '"last_task": "task"' in sent_messages[2]["content"]
+    assert sent_messages[3]["role"] == "assistant"
     assert history.get_recent(2)[1]["role"] == "assistant"

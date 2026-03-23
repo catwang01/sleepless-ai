@@ -66,6 +66,7 @@ def judge_next_step(
     session_manager: SessionManager | None = None,
     session_limit: int = 8,
     user_history: list[dict[str, str]] | None = None,
+    agents_system_prompt: str | None = None,
 ) -> dict[str, Any]:
     user_payload = {
         "goal": goal,
@@ -75,10 +76,13 @@ def judge_next_step(
         "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
     }
     user_content = json.dumps(user_payload, ensure_ascii=False)
-    messages = [{"role": "system", "content": JUDGE_SYSTEM_PROMPT}]
+    messages: list[dict[str, str]] = []
+    if isinstance(agents_system_prompt, str) and agents_system_prompt.strip():
+        messages.append({"role": "system", "content": agents_system_prompt.strip()})
     if user_history:
         messages.extend(user_history[-session_limit:])
     messages.append({"role": "user", "content": user_content})
+    messages.append({"role": "assistant", "content": JUDGE_SYSTEM_PROMPT})
     try:
         chat_result = chat_with_json_extraction(
             client=client,
@@ -145,6 +149,7 @@ class MainAgentLoop:
         client: Any,
         manager_model: str,
         system_prompt: str,
+        agents_system_prompt: str | None = None,
         session_manager: SessionManager | None = None,
         codex_session_manager: SessionManager | None = None,
         judge_model: str | None = None,
@@ -158,6 +163,7 @@ class MainAgentLoop:
         self.client = client
         self.manager_model = manager_model
         self.system_prompt = system_prompt
+        self.agents_system_prompt = agents_system_prompt
         self.user_session_manager = session_manager or SessionManager(max_messages=30)
         self.codex_session_manager = codex_session_manager or SessionManager(max_messages=30)
         self.judge_model = judge_model or manager_model
@@ -175,9 +181,13 @@ class MainAgentLoop:
         resolved_goal = goal if isinstance(goal, str) and goal.strip() else user_message
         self.goal = resolved_goal
         user_content = user_message
-        messages = [{"role": "system", "content": self.system_prompt}]
+        messages: list[dict[str, str]] = []
+        if isinstance(self.agents_system_prompt, str) and self.agents_system_prompt.strip():
+            messages.append({"role": "system", "content": self.agents_system_prompt.strip()})
         messages.extend(self.user_session_manager.get_recent(self.session_limit))
         messages.append({"role": "user", "content": user_content})
+        resolved_system_prompt = self.system_prompt.replace("{user_input}", user_content)
+        messages.append({"role": "assistant", "content": resolved_system_prompt})
         try:
             chat_result = chat_with_json_extraction(
                 client=self.client,
@@ -253,6 +263,7 @@ class MainAgentLoop:
             codex_result=codex_result,
             session_manager=self.judge_session_manager,
             user_history=self.user_session_manager.get_recent(self.session_limit),
+            agents_system_prompt=self.agents_system_prompt,
         )
 
     @staticmethod

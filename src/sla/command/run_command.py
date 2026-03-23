@@ -15,7 +15,7 @@ from sla.infrastructure.session_store import read_latest_worktree_session_from_c
 from sla.presentation.tui.input import append_prompt_history, clear_prompt_statusline, set_prompt_statusline
 from sla.presentation.tui.prompts import TASK_CANCELLED_HISTORY_ENTRY, prompt_next_task_after_done, prompt_task
 from sla.presentation.tui.viewer import serve_conversation_ui
-from sla.services.default_agent_loop import DefaultAgentLoop, build_main_agent_system_prompt
+from sla.services.default_agent_loop import DefaultAgentLoop, build_main_agent_system_prompt, load_agents_system_prompt
 from sla.utils.token_usage import format_token_usage
 
 
@@ -92,6 +92,7 @@ def run_loop(
 __all__ = [
     "MainAgentLoop",
     "build_main_agent_system_prompt",
+    "load_agents_system_prompt",
     "resolve_resume_worktree_session",
     "run_loop",
 ]
