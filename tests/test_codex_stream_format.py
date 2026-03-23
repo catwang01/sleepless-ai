@@ -51,3 +51,15 @@ def test_format_stream_event_line_keeps_stderr_text() -> None:
     line = "Method not allowed"
     msg = CodexService.format_stream_event_line(line, stream_name="stderr")
     assert msg == "Method not allowed"
+
+
+def test_should_emit_stderr_line_suppresses_non_error_structured_event() -> None:
+    line = '{"type":"tool_call","tool_name":"exec_command","arguments":{"cmd":"Get-ChildItem"}}'
+
+    assert CodexService.should_emit_stderr_line(line) is False
+
+
+def test_should_emit_stderr_line_keeps_error_structured_event() -> None:
+    line = '{"type":"error","message":"command failed"}'
+
+    assert CodexService.should_emit_stderr_line(line) is True

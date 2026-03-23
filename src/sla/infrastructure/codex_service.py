@@ -421,6 +421,44 @@ class CodexService:
 
         return None
 
+    @classmethod
+    def should_emit_stderr_line(cls, line: str) -> bool:
+        stripped = line.strip()
+        if not stripped:
+            return False
+        if not stripped.startswith("{"):
+            return True
+        try:
+            payload = json.loads(stripped)
+        except json.JSONDecodeError:
+            return True
+        if not isinstance(payload, dict):
+            return False
+        return cls._payload_indicates_error(payload)
+
+    @classmethod
+    def _payload_indicates_error(cls, payload: dict[str, Any]) -> bool:
+        for candidate in cls._walk_json(payload):
+            if not isinstance(candidate, dict):
+                continue
+            error_value = candidate.get("error")
+            if isinstance(error_value, str) and error_value.strip():
+                return True
+            if isinstance(error_value, dict) and error_value:
+                return True
+
+            text_parts: list[str] = []
+            for key in ("type", "event", "name", "level", "severity", "status", "message"):
+                value = candidate.get(key)
+                if isinstance(value, str) and value.strip():
+                    text_parts.append(value.strip().lower())
+            if not text_parts:
+                continue
+            merged = " ".join(text_parts)
+            if any(token in merged for token in ("error", "failed", "exception", "fatal", "timeout")):
+                return True
+        return False
+
     @staticmethod
     def sanitize_stderr(*, stderr: str, returncode: int, final_message: str) -> str:
         if not stderr:

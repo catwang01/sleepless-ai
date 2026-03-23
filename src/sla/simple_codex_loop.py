@@ -137,6 +137,8 @@ def run_codex_exec(
         sys.stdout.flush()
 
     def _emit_stderr(line: str) -> None:
+        if not _CODEX_SERVICE.should_emit_stderr_line(line):
+            return
         message = _CODEX_SERVICE.format_stream_event_line(line, stream_name="stderr")
         if not message:
             return
