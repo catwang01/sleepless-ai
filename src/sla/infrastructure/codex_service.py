@@ -68,7 +68,7 @@ class CodexService:
         if skip_git_repo_check:
             cmd.append("--skip-git-repo-check")
         # Always enable Codex full-auto mode to let the worker operate autonomously.
-        cmd.append("--full-auto")
+        cmd.append("--dangerously-bypass-approvals-and-sandbox")
         if model:
             cmd += ["-m", model]
         normalized_resume_session_id = CodexService._normalize_session_id(resume_session_id, require_uuid=False)
@@ -76,6 +76,7 @@ class CodexService:
             cmd += ["resume", normalized_resume_session_id, prompt]
         else:
             cmd.append(prompt)
+        print(cmd)
         return cmd
 
     def run_exec_once(
