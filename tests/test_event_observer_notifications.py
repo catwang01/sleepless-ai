@@ -26,6 +26,17 @@ def test_round_judge_logs_notification_success(monkeypatch) -> None:
     assert "[Notification] sent: SLA - Task is done." in rendered
 
 
+def test_round_judge_emits_notification_trigger_log(monkeypatch, caplog) -> None:
+    observer = _build_observer(SimpleNamespace(notifications_enabled=True))
+    monkeypatch.setattr(event_observer, "send_desktop_notification_with_reason", lambda **_kwargs: (True, None))
+
+    with caplog.at_level("INFO"):
+        observer._render_event("round_judge", {"round": 3, "decision": '{"done": true}'})
+
+    assert "Triggering desktop notification for completed round 3" in caplog.text
+    assert "Desktop notification sent successfully for round 3" in caplog.text
+
+
 def test_round_judge_logs_notification_failure_reason(monkeypatch) -> None:
     observer = _build_observer(SimpleNamespace(notifications_enabled=True))
     monkeypatch.setattr(
@@ -39,3 +50,18 @@ def test_round_judge_logs_notification_failure_reason(monkeypatch) -> None:
     assert rendered is not None
     assert "[Round 2] judge:" in rendered
     assert "[Notification] failed: powershell parse error" in rendered
+
+
+def test_round_judge_emits_notification_failure_log(monkeypatch, caplog) -> None:
+    observer = _build_observer(SimpleNamespace(notifications_enabled=True))
+    monkeypatch.setattr(
+        event_observer,
+        "send_desktop_notification_with_reason",
+        lambda **_kwargs: (False, "powershell parse error"),
+    )
+
+    with caplog.at_level("INFO"):
+        observer._render_event("round_judge", {"round": 4, "decision": '{"done": true}'})
+
+    assert "Triggering desktop notification for completed round 4" in caplog.text
+    assert "Desktop notification failed for round 4: powershell parse error" in caplog.text

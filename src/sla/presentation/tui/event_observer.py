@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Callable
 
 from sla.domain.agent_render_queue import AgentRenderObserver, AgentToRenderMessage
 from sla.presentation.tui.statusline import _render_statusline, _resolve_statusline_worktree_name
 from sla.services.notification_service import send_desktop_notification_with_reason
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class TuiEventObserver(AgentRenderObserver):
@@ -89,10 +93,13 @@ class TuiEventObserver(AgentRenderObserver):
 
             title = "SLA"
             message = "Task is done."
+            LOGGER.info("Triggering desktop notification for completed round %s", payload.get("round"))
             sent, reason = send_desktop_notification_with_reason(title=title, message=message)
             if sent:
+                LOGGER.info("Desktop notification sent successfully for round %s", payload.get("round"))
                 return f"{rendered}\n[Notification] sent: {title} - {message}"
             detail = reason or "unknown error"
+            LOGGER.warning("Desktop notification failed for round %s: %s", payload.get("round"), detail)
             return f"{rendered}\n[Notification] failed: {detail}"
         if event == "judge_user_prompt":
             return f"\n[Judge -> User] {payload.get('prompt') or ''}"
