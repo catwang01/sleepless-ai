@@ -35,8 +35,6 @@ class RuntimeConfig(BaseModel):
     ui_port: int
     ui_dist_dir: Path | None
     notifications_enabled: bool
-    notifications_toast: bool
-    notifications_desktop: bool
 
     @classmethod
     def from_config_and_args(
@@ -58,8 +56,6 @@ class RuntimeConfig(BaseModel):
         )
         notification_cfg = getattr(config, "notification", None)
         notifications_enabled = bool(getattr(notification_cfg, "enabled", True))
-        notifications_toast = bool(getattr(notification_cfg, "toast", True))
-        notifications_desktop = bool(getattr(notification_cfg, "desktop", False))
         return cls(
             config_path=args.config,
             repo_path=Path(args.repo_path or config.workers.repo_path).resolve(),
@@ -85,6 +81,4 @@ class RuntimeConfig(BaseModel):
             ui_port=int(args.ui_port),
             ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
             notifications_enabled=notifications_enabled,
-            notifications_toast=notifications_toast,
-            notifications_desktop=notifications_desktop,
         )

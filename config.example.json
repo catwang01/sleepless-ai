@@ -35,7 +35,5 @@
   // Notification settings
   notification: {
     enabled: true,
-    toast: true,
-    desktop: false,
   },
 }

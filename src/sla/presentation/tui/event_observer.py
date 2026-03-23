@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Callable
 
 from sla.domain.agent_render_queue import AgentRenderObserver, AgentToRenderMessage
 from sla.presentation.tui.statusline import _render_statusline, _resolve_statusline_worktree_name
+from sla.services.notification_service import send_desktop_notification_with_reason
 
 
 class TuiEventObserver(AgentRenderObserver):
@@ -67,7 +69,28 @@ class TuiEventObserver(AgentRenderObserver):
         if event == "round_codex_tokens":
             return f"[Round {payload.get('round')}] codex tokens: {payload.get('summary') or ''}"
         if event == "round_judge":
-            return f"[Round {payload.get('round')}] judge: {payload.get('decision') or ''}"
+            rendered = f"[Round {payload.get('round')}] judge: {payload.get('decision') or ''}"
+            runtime = self._runtime_provider()
+            if runtime is None or not bool(getattr(runtime, "notifications_enabled", False)):
+                return rendered
+
+            decision_payload = payload.get("decision")
+            decision: dict[str, Any] = {}
+            if isinstance(decision_payload, str) and decision_payload.strip():
+                try:
+                    parsed = json.loads(decision_payload)
+                    if isinstance(parsed, dict):
+                        decision = parsed
+                except json.JSONDecodeError:
+                    decision = {}
+
+            if not bool(decision.get("done")):
+                return rendered
+
+            title = "SLA"
+            message = "Task is done."
+            send_desktop_notification_with_reason(title=title, message=message)
+            return rendered
         if event == "judge_user_prompt":
             return f"\n[Judge -> User] {payload.get('prompt') or ''}"
         if event == "conversation_log_written":
@@ -80,4 +103,3 @@ class TuiEventObserver(AgentRenderObserver):
         rendered = self._render_event(message.event, message.payload)
         if rendered is not None:
             self._output(rendered)
-

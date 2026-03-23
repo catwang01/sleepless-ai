@@ -90,8 +90,6 @@ class NotificationConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = True
-    toast: bool = True
-    desktop: bool = False
 
 
 class SupervisorConfig(BaseModel):

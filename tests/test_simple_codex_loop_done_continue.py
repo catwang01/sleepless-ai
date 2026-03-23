@@ -767,7 +767,7 @@ def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_
 
 def test_main_emits_task_done_notifications(monkeypatch, tmp_path: Path, capsys) -> None:
     module = _load_module()
-    from sla.services import default_agent_loop as default_agent_loop_module
+    from sla.presentation.tui import event_observer as event_observer_module
 
     prompts = iter(["task", "exit"])
     decisions = iter([{"done": True, "next_task": "", "reason": "finished"}])
@@ -790,7 +790,7 @@ def test_main_emits_task_done_notifications(monkeypatch, tmp_path: Path, capsys)
             api_key="test-key",
             api_key_env=None,
         ),
-        notification=SimpleNamespace(enabled=True, toast=True, desktop=True),
+        notification=SimpleNamespace(enabled=True),
     )
 
     monkeypatch.setattr(module, "load_supervisor_config", lambda _path: cfg)
@@ -814,9 +814,9 @@ def test_main_emits_task_done_notifications(monkeypatch, tmp_path: Path, capsys)
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
     monkeypatch.setattr(module, "write_conversation_log", lambda _path, _payload: None)
     monkeypatch.setattr(
-        default_agent_loop_module,
-        "send_desktop_notification",
-        lambda *, title, message: seen_desktop_notifications.append((title, message)) or True,
+        event_observer_module,
+        "send_desktop_notification_with_reason",
+        lambda *, title, message: (seen_desktop_notifications.append((title, message)) or True, None),
     )
 
     monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
@@ -824,9 +824,9 @@ def test_main_emits_task_done_notifications(monkeypatch, tmp_path: Path, capsys)
     output = capsys.readouterr().out
 
     assert exit_code == 0
-    assert "[Toast] Task completed at round 1 (finished)." in output
-    assert "[Notification] desktop sent: Round 1 completed (finished)." in output
-    assert seen_desktop_notifications == [("SLA Task Completed", "Round 1 completed (finished).")]
+    assert "[Toast]" not in output
+    assert "[Notification]" not in output
+    assert seen_desktop_notifications == [("SLA", "Task is done.")]
 
 def test_main_routes_judge_next_task_through_main_agent_before_codex(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
