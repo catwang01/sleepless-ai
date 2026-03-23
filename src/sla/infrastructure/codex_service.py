@@ -31,6 +31,8 @@ PROXY_ENV_KEYS = (
     "ALL_PROXY",
     "NO_PROXY",
 )
+STREAM_POLL_INTERVAL_SECONDS = 0.05
+STREAM_DRAIN_JOIN_TIMEOUT_SECONDS = 1.0
 
 
 LOGGER = logging.getLogger(__name__)
@@ -188,37 +190,75 @@ class CodexService:
 
         stdin_stream = getattr(proc, "stdin", None)
         if stdin_text is not None and stdin_stream is not None:
-            stdin_stream.write(stdin_text)
-            if not stdin_text.endswith("\n"):
-                stdin_stream.write("\n")
-            stdin_stream.flush()
-            stdin_stream.close()
+            writer = getattr(stdin_stream, "write", None)
+            if callable(writer):
+                writer(stdin_text)
+                if not stdin_text.endswith("\n"):
+                    writer("\n")
+                flusher = getattr(stdin_stream, "flush", None)
+                if callable(flusher):
+                    flusher()
+            closer = getattr(stdin_stream, "close", None)
+            if callable(closer):
+                closer()
 
         returncode: int
         timed_out = False
+        timeout_expired_error = getattr(self._subprocess, "TimeoutExpired", None)
+        timeout_error_types = (
+            (timeout_expired_error,) if isinstance(timeout_expired_error, type) else tuple()
+        )
+
+        def _as_returncode(value: object, *, default: int = 0) -> int:
+            if isinstance(value, int):
+                return value
+            return default
+
+        poll_process = getattr(proc, "poll", None)
+        wait_process = getattr(proc, "wait", None)
         try:
-            while True:
-                polled = proc.poll()
-                if polled is not None:
-                    returncode = int(polled)
-                    break
-                if timeout >= 0 and time.monotonic() - _read_last_output_time() > timeout:
-                    proc.kill()
-                    returncode = 124
-                    timed_out = True
-                    break
-                time.sleep(0.05)
+            if callable(poll_process):
+                while True:
+                    polled = poll_process()
+                    if polled is not None:
+                        returncode = _as_returncode(polled)
+                        break
+                    if timeout >= 0 and time.monotonic() - _read_last_output_time() > timeout:
+                        proc.kill()
+                        returncode = 124
+                        timed_out = True
+                        break
+                    time.sleep(STREAM_POLL_INTERVAL_SECONDS)
+            elif callable(wait_process):
+                try:
+                    waited = wait_process(timeout=timeout if timeout >= 0 else None)
+                    returncode = _as_returncode(waited, default=_as_returncode(getattr(proc, "returncode", None)))
+                except Exception as exc:  # noqa: BLE001 - compatibility with subprocess-like interfaces
+                    if timeout_error_types and isinstance(exc, timeout_error_types):
+                        proc.kill()
+                        returncode = 124
+                        timed_out = True
+                    else:
+                        raise
+            else:
+                returncode = _as_returncode(getattr(proc, "returncode", None))
             if timed_out:
                 stderr_chunks.append(f"\nIdle timed out after {timeout}s without output")
         finally:
-            out_thread.join(timeout=1)
-            err_thread.join(timeout=1)
+            out_thread.join(timeout=STREAM_DRAIN_JOIN_TIMEOUT_SECONDS)
+            err_thread.join(timeout=STREAM_DRAIN_JOIN_TIMEOUT_SECONDS)
             if proc.stdout is not None:
-                proc.stdout.close()
+                closer = getattr(proc.stdout, "close", None)
+                if callable(closer):
+                    closer()
             if proc.stderr is not None:
-                proc.stderr.close()
+                closer = getattr(proc.stderr, "close", None)
+                if callable(closer):
+                    closer()
             if stdin_stream is not None:
-                stdin_stream.close()
+                closer = getattr(stdin_stream, "close", None)
+                if callable(closer):
+                    closer()
         return returncode, "".join(stdout_chunks), "".join(stderr_chunks)
 
     @staticmethod

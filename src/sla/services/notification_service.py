@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import shutil
@@ -69,6 +70,37 @@ def _is_windows_execution_policy_error(detail: str) -> bool:
     return "executionpolicy" in lower or "running scripts is disabled" in lower
 
 
+def _run_notification_command(cmd: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    run_kwargs: dict[str, object] = {
+        "capture_output": True,
+        "text": True,
+        "check": False,
+        "timeout": WINDOWS_NOTIFICATION_TIMEOUT_SECONDS,
+    }
+    if env is not None:
+        run_kwargs["env"] = env
+
+    run_callable = subprocess.run
+    try:
+        signature = inspect.signature(run_callable)
+    except (TypeError, ValueError):
+        return run_callable(cmd, **run_kwargs)
+
+    accepts_kwargs = any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in signature.parameters.values()
+    )
+    if accepts_kwargs:
+        return run_callable(cmd, **run_kwargs)
+
+    filtered_kwargs = {
+        key: value
+        for key, value in run_kwargs.items()
+        if key in signature.parameters
+    }
+    return run_callable(cmd, **filtered_kwargs)
+
+
 def send_desktop_notification_with_reason(title: str, message: str) -> tuple[bool, str | None]:
     safe_title = (title or "").strip() or "SLA"
     safe_message = (message or "").strip() or "Task completed."
@@ -104,16 +136,11 @@ def send_desktop_notification_with_reason(title: str, message: str) -> tuple[boo
         return False, f"unsupported platform: {sys.platform}"
 
     try:
-        run_kwargs: dict[str, object] = {
-            "capture_output": True,
-            "text": True,
-            "check": False,
-            "timeout": WINDOWS_NOTIFICATION_TIMEOUT_SECONDS,
-        }
+        env: dict[str, str] | None = None
         if sys.platform.startswith("win"):
-            run_kwargs["env"] = {**os.environ, "SLA_NOTIFY_TITLE": safe_title, "SLA_NOTIFY_MESSAGE": safe_message}
+            env = {**os.environ, "SLA_NOTIFY_TITLE": safe_title, "SLA_NOTIFY_MESSAGE": safe_message}
         LOGGER.info("Sending desktop notification on %s using backend command: %s", sys.platform, cmd[0])
-        result = subprocess.run(cmd, **run_kwargs)
+        result = _run_notification_command(cmd, env=env)
     except OSError as exc:
         LOGGER.exception("Desktop notification failed due to OS error")
         return False, str(exc)
@@ -133,14 +160,8 @@ def send_desktop_notification_with_reason(title: str, message: str) -> tuple[boo
         fallback_powershell = shutil.which("powershell.exe")
         if fallback_powershell and fallback_powershell != cmd[0]:
             retry_cmd = _windows_toast_command(powershell=fallback_powershell)
-            retry_kwargs = {
-                "capture_output": True,
-                "text": True,
-                "check": False,
-                "timeout": WINDOWS_NOTIFICATION_TIMEOUT_SECONDS,
-                "env": {**os.environ, "SLA_NOTIFY_TITLE": safe_title, "SLA_NOTIFY_MESSAGE": safe_message},
-            }
-            retry_result = subprocess.run(retry_cmd, **retry_kwargs)
+            retry_env = {**os.environ, "SLA_NOTIFY_TITLE": safe_title, "SLA_NOTIFY_MESSAGE": safe_message}
+            retry_result = _run_notification_command(retry_cmd, env=retry_env)
             if retry_result.returncode == 0:
                 LOGGER.info("Desktop notification succeeded on retry with powershell.exe")
                 return True, None

@@ -11,6 +11,22 @@ def _read_template(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _project_root_from_target(path: Path) -> Path:
+    parent = path.parent
+    if parent.name == ".sla":
+        return parent.parent
+    return parent
+
+
+def _resolve_root_agents_path(*, output_path: Path, agents_output_path: Path) -> Path:
+    output_root = _project_root_from_target(output_path)
+    agents_root = _project_root_from_target(agents_output_path)
+    if output_root == agents_root:
+        return output_root / "AGENTS.md"
+    # Prefer config output root because it defines the initialized project scope.
+    return output_root / "AGENTS.md"
+
+
 def run_init_command(
     output: str,
     agents_output: str,
@@ -33,7 +49,7 @@ def run_init_command(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     agents_output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(_read_template(DEFAULT_INIT_CONFIG_PATH), encoding="utf-8")
-    root_agents_path = Path("AGENTS.md")
+    root_agents_path = _resolve_root_agents_path(output_path=output_path, agents_output_path=agents_output_path)
     if root_agents_path.exists():
         agents_text = root_agents_path.read_text(encoding="utf-8")
     else:
