@@ -232,7 +232,7 @@ def test_main_route_user_does_not_exit_loop(monkeypatch, tmp_path: Path, capsys)
     monkeypatch.setattr(
         module.main_agent_loop.MainAgentLoop,
         "explain_user_message_plan",
-        lambda self, *, user_message, goal=None: {"route": "user", "content": "Hello from manager."},
+        lambda self, *, user_message, goal=None: {"to": "user", "message": "Hello from manager."},
     )
     monkeypatch.setattr(
         module,
@@ -790,8 +790,8 @@ def test_main_routes_user_task_through_main_agent_before_codex(monkeypatch, tmp_
     monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
     monkeypatch.setattr(
         run_command_module.MainAgentLoop,
-        "explain_user_message",
-        lambda self, *, user_message, goal=None: f"MAIN::{user_message}",
+        "explain_user_message_plan",
+        lambda self, *, user_message, goal=None: {"to": "subagent", "message": f"MAIN::{user_message}"},
     )
 
     def _fake_run_codex_exec(**kwargs):
@@ -854,7 +854,7 @@ def test_main_emits_task_done_notifications(monkeypatch, tmp_path: Path, capsys)
     monkeypatch.setattr(
         module.main_agent_loop.MainAgentLoop,
         "explain_user_message_plan",
-        lambda self, *, user_message, goal=None: {"route": "sub_agent", "content": user_message},
+        lambda self, *, user_message, goal=None: {"to": "subagent", "message": user_message},
     )
     monkeypatch.setattr(
         module,
@@ -925,8 +925,8 @@ def test_main_routes_judge_next_task_through_main_agent_before_codex(monkeypatch
     monkeypatch.setattr(tui_prompts, "prompt_input", lambda *_args, **_kwargs: next(prompts))
     monkeypatch.setattr(
         run_command_module.MainAgentLoop,
-        "explain_user_message",
-        lambda self, *, user_message, goal=None: f"MAIN::{user_message}",
+        "explain_user_message_plan",
+        lambda self, *, user_message, goal=None: {"to": "subagent", "message": f"MAIN::{user_message}"},
     )
 
     def _fake_run_codex_exec(**kwargs):

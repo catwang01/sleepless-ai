@@ -7,15 +7,14 @@ from sla.infrastructure.session_manager import SessionManager
 import sla.domain.main_agent_loop as main_agent_loop_module
 
 
-def test_main_agent_loop_explain_user_message_tracks_goal_and_current_message(monkeypatch) -> None:
+def test_main_agent_loop_explain_user_message_plan_tracks_goal_and_current_message(monkeypatch) -> None:
     session = SessionManager(max_messages=4)
 
     def _fake_chat_with_json_extraction(**kwargs):  # noqa: ANN003
         del kwargs
         return {
-            "response": SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ignored"))]),
             "thinking": "x",
-            "text": '{"route":"sub_agent","content":"MAIN::rewritten","metadata":{"intent":"code_execution","confidence":0.9,"requires_confirmation":false}}',
+            "data": {"to": "subagent", "message": "MAIN::rewritten"},
         }
 
     monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
@@ -28,14 +27,14 @@ def test_main_agent_loop_explain_user_message_tracks_goal_and_current_message(mo
         session_limit=5,
     )
 
-    result = loop.explain_user_message(user_message="raw task", goal="goal")
+    result = loop.explain_user_message_plan(user_message="raw task", goal="goal")
 
-    assert result == "MAIN::rewritten"
+    assert result["message"] == "MAIN::rewritten"
     assert loop.goal == "goal"
-    assert loop.current_message == result
+    assert loop.current_message == "MAIN::rewritten"
     assert session.get_recent(2) == [
         {"role": "user", "content": '{"goal": "goal", "user_message": "raw task"}'},
-        {"role": "assistant", "content": result},
+        {"role": "assistant", "content": "MAIN::rewritten"},
     ]
 
 
@@ -46,8 +45,7 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
     def _fake_chat_with_json_extraction(**kwargs):  # noqa: ANN003
         del kwargs
         return {
-            "response": SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ignored"))]),
-            "text": '{"route":"sub_agent","content":"MAIN::task","metadata":{"intent":"code_execution","confidence":0.9,"requires_confirmation":false}}',
+            "data": {"to": "subagent", "message": "MAIN::task"},
         }
 
     monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
@@ -62,7 +60,7 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
         codex_session_limit=5,
     )
 
-    loop.explain_user_message(user_message="raw task", goal="goal")
+    loop.explain_user_message_plan(user_message="raw task", goal="goal")
     loop.record_codex_exchange(
         codex_task="MAIN::task",
         codex_result={"final_message": "codex output", "stderr": ""},
@@ -105,19 +103,11 @@ def test_main_agent_loop_evaluate_next_step_uses_internal_judge() -> None:
     assert isinstance(captured["session_manager"], SessionManager)
 
 
-def test_main_agent_loop_explain_user_message_extracts_to_sub_agent_json(monkeypatch) -> None:
+def test_main_agent_loop_explain_user_message_plan_extracts_to_subagent_json(monkeypatch) -> None:
     def _fake_chat_with_json_extraction(**kwargs):  # noqa: ANN003
         del kwargs
         return {
-            "response": SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(
-                            content='{"route":"sub_agent","content":"Implement endpoint and add tests","metadata":{"intent":"code_execution","confidence":0.9,"requires_confirmation":false}}'
-                        )
-                    )
-                ]
-            )
+            "data": {"to": "subagent", "message": "Implement endpoint and add tests"}
         }
 
     monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
@@ -128,24 +118,16 @@ def test_main_agent_loop_explain_user_message_extracts_to_sub_agent_json(monkeyp
         system_prompt="system prompt",
     )
 
-    result = loop.explain_user_message(user_message="raw task", goal="goal")
+    result = loop.explain_user_message_plan(user_message="raw task", goal="goal")
 
-    assert result == "Implement endpoint and add tests"
+    assert result["message"] == "Implement endpoint and add tests"
 
 
-def test_main_agent_loop_explain_user_message_extracts_to_user_json(monkeypatch) -> None:
+def test_main_agent_loop_explain_user_message_plan_extracts_to_user_json(monkeypatch) -> None:
     def _fake_chat_with_json_extraction(**kwargs):  # noqa: ANN003
         del kwargs
         return {
-            "response": SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(
-                            content='{"route":"user","content":"Please clarify the target branch","metadata":{"intent":"information_query","confidence":0.9,"requires_confirmation":false}}'
-                        )
-                    )
-                ]
-            )
+            "data": {"to": "user", "message": "Please clarify the target branch"}
         }
 
     monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
@@ -156,9 +138,9 @@ def test_main_agent_loop_explain_user_message_extracts_to_user_json(monkeypatch)
         system_prompt="system prompt",
     )
 
-    result = loop.explain_user_message(user_message="raw task", goal="goal")
+    result = loop.explain_user_message_plan(user_message="raw task", goal="goal")
 
-    assert result == "Please clarify the target branch"
+    assert result["message"] == "Please clarify the target branch"
 
 
 def test_agent_loop_runner_extract_next_message_prefers_next_message() -> None:
@@ -177,6 +159,35 @@ def test_agent_loop_runner_extract_next_message_falls_back_to_next_task() -> Non
     }
 
     assert AgentLoopRunner._extract_next_message(decision) == "fix lint and rerun"
+
+
+def test_agent_loop_runner_resolve_plan_message_validates_to_type() -> None:
+    runner = AgentLoopRunner(
+        main_agent_loop=SimpleNamespace(
+            runtime_config=SimpleNamespace(),
+            explain_user_message_plan=lambda **_kwargs: {"to": True, "message": "task"},
+        ),
+        queues=SimpleNamespace(),
+        port=AgentLoopRunnerCallbacks(
+            request_input=lambda kind: None,
+            run_codex_exec=lambda **kwargs: {},
+            merge_codex_worktree=lambda **kwargs: {},
+            freeze_activity_summary=lambda value: value,
+            new_activity_summary=lambda: {},
+            format_activity_summary=lambda value: str(value),
+            format_token_usage=lambda value: str(value),
+            build_round_messages=lambda message, codex_result, decision: [],
+            resolve_conversation_log_path=lambda **kwargs: "",
+            write_conversation_log=lambda *args, **kwargs: None,
+            append_prompt_history=lambda *args, **kwargs: None,
+            task_cancelled_history_entry="cancelled",
+        ),
+    )
+
+    route_value, current_message = runner._resolve_plan_message(user_message="hello", goal="goal")
+
+    assert route_value == "user"
+    assert current_message == "task"
 
 
 def test_agent_loop_runner_emit_codex_result_events_emits_final_or_stderr() -> None:

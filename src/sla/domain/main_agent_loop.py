@@ -8,13 +8,53 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentEvent, RenderToAgentEventType
-from sla.domain.main_agent_routing import fallback_output_for_message
-from sla.domain.main_agent_routing import parse_main_agent_output
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
 from sla.infrastructure.prompts.prompts import JUDGE_SYSTEM_PROMPT
 from sla.services.openai_json_chat import chat_with_json_extraction
-from sla.utils.chat_result import extract_visible_text
+
+
+def _validate_main_agent_output(payload: Any) -> tuple[bool, list[str]]:
+    errors: list[str] = []
+    if not isinstance(payload, dict):
+        return False, ["[root] expected object"]
+
+    allowed_top = {"to", "message"}
+    extras = set(payload) - allowed_top
+    if extras:
+        errors.append(f"[root] additional properties are not allowed: {sorted(extras)}")
+
+    for required in ("to", "message"):
+        if required not in payload:
+            errors.append(f"[root] missing required field: {required}")
+
+    to_value = payload.get("to")
+    if not isinstance(to_value, str):
+        errors.append("[to] expected string")
+    elif to_value not in {"user", "subagent"}:
+        errors.append("[to] must be one of: user, subagent")
+
+    message_value = payload.get("message")
+    if not isinstance(message_value, str):
+        errors.append("[message] expected string")
+    elif not message_value.strip():
+        errors.append("[message] must be non-empty")
+
+    return len(errors) == 0, errors
+
+
+def fallback_output_for_message(message: str) -> dict[str, Any]:
+    text = (message or "").strip()
+    if not text:
+        return {
+            "to": "user",
+            "message": "请输入具体任务。",
+        }
+
+    return {
+        "to": "subagent",
+        "message": text,
+    }
 
 
 def judge_next_step(
@@ -45,7 +85,7 @@ def judge_next_step(
             response_format={"type": "json_object"},
             messages=messages,
         )
-        content = extract_visible_text(chat_result)
+        payload = chat_result.get("data")
     except Exception as exc:  # noqa: BLE001
         logging.getLogger(__name__).exception("Judge request failed")
         print(f"[Judge] request failed: {type(exc).__name__}: {exc}")
@@ -56,20 +96,7 @@ def judge_next_step(
             "allow_merge": False,
             "user_prompt": "Judge request failed. Continue with concrete progress and report blockers.",
         }
-
-    data: dict[str, Any]
-    try:
-        data = json.loads(content)
-    except json.JSONDecodeError:
-        start = content.find("{")
-        end = content.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            try:
-                data = json.loads(content[start : end + 1])
-            except json.JSONDecodeError:
-                data = {}
-        else:
-            data = {}
+    data = payload if isinstance(payload, dict) else {}
 
     if not isinstance(data.get("done"), bool):
         data["done"] = False
@@ -162,13 +189,22 @@ class MainAgentLoop:
                 response_format={"type": "json_object"},
                 temperature=0,
             )
-            rewritten = extract_visible_text(chat_result)
-            result = parse_main_agent_output(rewritten, user_message)
+            candidate: Any = chat_result.get("data")
+
+            if isinstance(candidate, dict):
+                is_valid, errors = _validate_main_agent_output(candidate)
+                if is_valid:
+                    result = candidate
+                else:
+                    result = fallback_output_for_message(user_message)
+                    result["error"] = "; ".join(errors)
+            else:
+                result = fallback_output_for_message(user_message)
         except Exception:
             self.logger.exception("Main agent message rewrite failed, fallback to user message")
             result = fallback_output_for_message(user_message)
 
-        content = str(result.get("content") or user_message)
+        content = str(result.get("message") or user_message)
         self.user_session_manager.add_messages(
             [
                 {"role": "user", "content": user_content},
@@ -178,10 +214,6 @@ class MainAgentLoop:
         self.current_plan = result
         self.current_message = content
         return result
-
-    def explain_user_message(self, *, user_message: str, goal: str | None = None) -> str:
-        plan = self._build_main_agent_output(user_message=user_message, goal=goal)
-        return str(plan.get("content") or user_message)
 
     def explain_user_message_plan(self, *, user_message: str, goal: str | None = None) -> dict[str, Any]:
         return self._build_main_agent_output(user_message=user_message, goal=goal)
@@ -392,8 +424,10 @@ class AgentLoopRunner:
 
     def _resolve_plan_message(self, *, user_message: str, goal: str) -> tuple[str, str]:
         main_plan = self.main_agent_loop.explain_user_message_plan(user_message=user_message, goal=goal)
-        route_value = str(main_plan.get("route") or "user")
-        current_message = str(main_plan.get("content") or user_message)
+        route_raw = main_plan.get("to")
+        route_value = route_raw if route_raw in {"user", "subagent"} else "user"
+        content_raw = main_plan.get("message")
+        current_message = content_raw if isinstance(content_raw, str) and content_raw.strip() else user_message
         return route_value, current_message
 
     def _emit_routed_message(self, *, route_value: str, message: str) -> bool:

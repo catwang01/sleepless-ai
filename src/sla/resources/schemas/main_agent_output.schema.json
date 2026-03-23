@@ -3,46 +3,16 @@
   "title": "Main Agent Output Schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["route", "content", "metadata"],
+  "required": ["to", "message"],
   "properties": {
-    "route": {
+    "to": {
       "type": "string",
-      "enum": ["sub_agent", "user"],
-      "description": "Routing decision: sub_agent dispatches to coding worker, user returns directly to end user"
+      "enum": ["subagent", "user"],
+      "description": "Routing decision: subagent dispatches to coding worker, user returns directly to end user"
     },
-    "content": {
+    "message": {
       "type": "string",
       "description": "Message payload"
-    },
-    "metadata": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["intent", "confidence", "requires_confirmation"],
-      "properties": {
-        "intent": {
-          "type": "string",
-          "description": "Parsed user intent"
-        },
-        "confidence": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1,
-          "description": "Routing confidence score"
-        },
-        "requires_confirmation": {
-          "type": "boolean",
-          "description": "Whether explicit user confirmation is required"
-        },
-        "sub_tasks": {
-          "type": "array",
-          "items": {"type": "string"},
-          "description": "Optional decomposed subtasks"
-        }
-      }
-    },
-    "error": {
-      "type": "string",
-      "description": "Optional validation or fallback error"
     }
   }
 }

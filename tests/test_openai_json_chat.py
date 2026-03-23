@@ -59,7 +59,8 @@ def test_chat_with_json_extraction_parses_single_think_payload(monkeypatch: pyte
     parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
 
     assert parsed["thinking"] == '{"ok": true, "count": 1}'
-    assert parsed["data"] == {"ok": True, "count": 1}
+    assert "data" not in parsed
+    assert parsed["text"] == ""
 
 
 def test_chat_with_json_extraction_parses_all_think_segments(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,7 +74,8 @@ def test_chat_with_json_extraction_parses_all_think_segments(monkeypatch: pytest
     parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
 
     assert parsed["thinking"] == '{"a":1}\n{"b":2}'
-    assert parsed["data"] == [{"a": 1}, {"b": 2}]
+    assert "data" not in parsed
+    assert parsed["text"] == "ab"
 
 
 def test_chat_with_json_extraction_falls_back_to_text_when_segment_is_not_json(
@@ -90,6 +92,20 @@ def test_chat_with_json_extraction_falls_back_to_text_when_segment_is_not_json(
 
     assert parsed["thinking"] == "{not-valid-json}"
     assert parsed["text"] == ""
+
+
+def test_chat_with_json_extraction_parses_json_from_visible_text_after_think(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_create(**kwargs):
+        del kwargs
+        return _mock_response('<think>internal chain-of-thought</think>\n{"to":"user","message":"hello"}')
+
+    fake_chat_module = SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+    monkeypatch.setattr(openai_json_chat, "openai_chat", fake_chat_module)
+
+    parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
+
+    assert parsed["thinking"] == "internal chain-of-thought"
+    assert parsed["data"] == {"to": "user", "message": "hello"}
 
 
 def test_chat_with_json_extraction_prefers_chat_method_when_available(
@@ -113,7 +129,8 @@ def test_chat_with_json_extraction_prefers_chat_method_when_available(
     parsed = chat_with_json_extraction(model="gpt-5.4-mini", messages=[])
 
     assert parsed["thinking"] == '{"via":"chat"}'
-    assert parsed["data"] == {"via": "chat"}
+    assert "data" not in parsed
+    assert parsed["text"] == ""
     assert calls == ["chat"]
 
 

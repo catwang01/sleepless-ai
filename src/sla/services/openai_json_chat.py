@@ -112,6 +112,19 @@ def parse_response(response: str) -> dict[str, Any]:
     return {"thinking": thinking, "text": text}
 
 
+def _parse_json_object_from_text(text: str) -> dict[str, Any] | None:
+    if not isinstance(text, str):
+        return None
+    stripped = text.strip()
+    if not stripped:
+        return None
+    try:
+        payload = json.loads(stripped)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def chat_with_json_extraction(
     model: str,
     messages: list,
@@ -137,17 +150,11 @@ def chat_with_json_extraction(
         result["data"] = parsed_payload["data"]
         return result
 
-    think_segments = [segment.strip() for segment in THINK_TAG_RE.findall(content) if segment.strip()]
-    parsed_data_list: list[Any] = []
-    for segment in think_segments:
-        segment_payload = parse_response(segment)
-        if isinstance(segment_payload, dict) and "data" in segment_payload:
-            parsed_data_list.append(segment_payload["data"])
-
-    if parsed_data_list:
-        result["data"] = parsed_data_list[0] if len(parsed_data_list) == 1 else parsed_data_list
+    text = parsed_payload.get("text")
+    parsed_text_data = _parse_json_object_from_text(text)
+    if parsed_text_data is not None:
+        result["data"] = parsed_text_data
         return result
 
-    text = parsed_payload.get("text")
     result["text"] = text.strip() if isinstance(text, str) else ""
     return result
