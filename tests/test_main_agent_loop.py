@@ -102,6 +102,40 @@ def test_main_agent_loop_evaluate_next_step_uses_internal_judge() -> None:
     assert captured["judge_model"] == "judge-model"
     assert captured["goal"] == "goal"
     assert isinstance(captured["session_manager"], SessionManager)
+    assert captured["user_history"] == []
+
+
+def test_main_agent_loop_evaluate_next_step_forwards_user_history() -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_judge_next_step(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {"done": False, "next_task": "continue", "reason": "ok", "user_prompt": "continue"}
+
+    loop = MainAgentLoop(
+        client=object(),
+        manager_model="gpt-5.4-mini",
+        system_prompt="system prompt",
+        judge_model="judge-model",
+        judge_next_step=_fake_judge_next_step,
+    )
+
+    loop.user_session_manager.add_messages(
+        [
+            {"role": "user", "content": "u1"},
+            {"role": "assistant", "content": "a1"},
+        ]
+    )
+    loop.evaluate_next_step(
+        goal="goal",
+        last_task="task",
+        codex_result={"returncode": 0, "final_message": "ok", "stderr": ""},
+    )
+
+    assert captured["user_history"] == [
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": "a1"},
+    ]
 
 
 def test_main_agent_loop_explain_user_message_plan_extracts_to_subagent_json(monkeypatch) -> None:

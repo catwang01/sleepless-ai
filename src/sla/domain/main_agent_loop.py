@@ -65,6 +65,7 @@ def judge_next_step(
     codex_result: dict[str, Any],
     session_manager: SessionManager | None = None,
     session_limit: int = 8,
+    user_history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     user_payload = {
         "goal": goal,
@@ -75,8 +76,8 @@ def judge_next_step(
     }
     user_content = json.dumps(user_payload, ensure_ascii=False)
     messages = [{"role": "system", "content": JUDGE_SYSTEM_PROMPT}]
-    if session_manager is not None:
-        messages.extend(session_manager.get_recent(session_limit))
+    if user_history:
+        messages.extend(user_history[-session_limit:])
     messages.append({"role": "user", "content": user_content})
     try:
         chat_result = chat_with_json_extraction(
@@ -251,6 +252,7 @@ class MainAgentLoop:
             last_task=last_task,
             codex_result=codex_result,
             session_manager=self.judge_session_manager,
+            user_history=self.user_session_manager.get_recent(self.session_limit),
         )
 
     @staticmethod

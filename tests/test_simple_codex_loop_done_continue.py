@@ -1110,11 +1110,9 @@ def test_judge_next_step_fallback_contains_user_prompt() -> None:
     assert decision["user_prompt"]
 
 
-def test_judge_next_step_uses_model_history() -> None:
+def test_judge_next_step_injects_main_agent_history_into_messages() -> None:
     module = _load_module()
     history = SessionManager(max_messages=4)
-    history.add_message(role="user", content="judge-user-1")
-    history.add_message(role="assistant", content="judge-assistant-1")
     captured: dict[str, object] = {}
 
     class _FakeClient:
@@ -1145,14 +1143,19 @@ def test_judge_next_step_uses_model_history() -> None:
         codex_result={"returncode": 0, "final_message": "ok", "stderr": ""},
         session_manager=history,
         session_limit=2,
+        user_history=[
+            {"role": "user", "content": "u1"},
+            {"role": "assistant", "content": "a1"},
+        ],
     )
 
     assert decision["done"] is True
     sent_messages = captured["messages"]
     assert isinstance(sent_messages, list)
     assert sent_messages[0]["role"] == "system"
-    assert sent_messages[1]["content"] == "judge-user-1"
-    assert sent_messages[2]["content"] == "judge-assistant-1"
+    assert sent_messages[1] == {"role": "user", "content": "u1"}
+    assert sent_messages[2] == {"role": "assistant", "content": "a1"}
     assert sent_messages[3]["role"] == "user"
     assert '"goal": "goal"' in sent_messages[3]["content"]
+    assert '"last_task": "task"' in sent_messages[3]["content"]
     assert history.get_recent(2)[1]["role"] == "assistant"
