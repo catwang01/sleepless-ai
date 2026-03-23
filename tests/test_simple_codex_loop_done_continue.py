@@ -1110,58 +1110,6 @@ def test_judge_next_step_fallback_contains_user_prompt() -> None:
     assert decision["user_prompt"]
 
 
-def test_main_agent_prepare_task_uses_model_history() -> None:
-    module = _load_module()
-    history = SessionManager(max_messages=4)
-    history.add_message(role="user", content="older-user")
-    history.add_message(role="assistant", content="older-assistant")
-    captured: dict[str, object] = {}
-
-    class _FakeClient:
-        class _Chat:
-            class _Completions:
-                @staticmethod
-                def create(**kwargs):
-                    captured.update(kwargs)
-                    return SimpleNamespace(
-                        choices=[
-                            SimpleNamespace(
-                                message=SimpleNamespace(
-                                    content='{"to_user": "", "to_sub_agent": "rewritten task"}'
-                                )
-                            )
-                        ]
-                    )
-
-            completions = _Completions()
-
-        chat = _Chat()
-
-    result = module.main_agent_loop.main_agent_prepare_task(
-        client=_FakeClient(),
-        manager_model="gpt-5.4-mini",
-        user_task="raw task",
-        goal="goal",
-        session_manager=history,
-        session_limit=2,
-    )
-
-    assert result == "rewritten task"
-    sent_messages = captured["messages"]
-    assert isinstance(sent_messages, list)
-    assert sent_messages[0]["role"] == "system"
-    assert captured["response_format"] == {"type": "json_object"}
-    assert sent_messages[1:] == [
-        {"role": "user", "content": "older-user"},
-        {"role": "assistant", "content": "older-assistant"},
-        {"role": "user", "content": '{"goal": "goal", "user_task": "raw task"}'},
-    ]
-    assert history.get_recent(2) == [
-        {"role": "user", "content": '{"goal": "goal", "user_task": "raw task"}'},
-        {"role": "assistant", "content": result},
-    ]
-
-
 def test_judge_next_step_uses_model_history() -> None:
     module = _load_module()
     history = SessionManager(max_messages=4)

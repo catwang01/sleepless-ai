@@ -178,31 +178,6 @@ def parse_main_agent_output(raw_text: str, fallback_message: str) -> dict[str, A
                     candidate = None
 
     if isinstance(candidate, dict):
-        # Backward compatibility for old schema.
-        if "route" not in candidate and ("to_user" in candidate or "to_sub_agent" in candidate):
-            to_user = candidate.get("to_user")
-            to_sub_agent = candidate.get("to_sub_agent")
-            if isinstance(to_sub_agent, str) and to_sub_agent.strip() and (not isinstance(to_user, str) or not to_user.strip()):
-                candidate = {
-                    "route": "sub_agent",
-                    "content": to_sub_agent.strip(),
-                    "metadata": {
-                        "intent": "code_execution",
-                        "confidence": 0.8,
-                        "requires_confirmation": False,
-                    },
-                }
-            elif isinstance(to_user, str) and to_user.strip() and (not isinstance(to_sub_agent, str) or not to_sub_agent.strip()):
-                candidate = {
-                    "route": "user",
-                    "content": to_user.strip(),
-                    "metadata": {
-                        "intent": "information_query",
-                        "confidence": 0.8,
-                        "requires_confirmation": False,
-                    },
-                }
-
         is_valid, errors = validate_main_agent_output(candidate)
         if is_valid:
             return candidate

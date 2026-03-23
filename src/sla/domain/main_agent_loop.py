@@ -12,7 +12,7 @@ from sla.domain.main_agent_routing import fallback_output_for_message
 from sla.domain.main_agent_routing import parse_main_agent_output
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
-from sla.infrastructure.prompts.prompts import JUDGE_SYSTEM_PROMPT, MAIN_AGENT_SYSTEM_PROMPT
+from sla.infrastructure.prompts.prompts import JUDGE_SYSTEM_PROMPT
 from sla.services.openai_json_chat import chat_with_json_extraction
 from sla.utils.chat_result import extract_visible_text
 
@@ -92,47 +92,6 @@ def judge_next_step(
             ]
         )
     return data
-
-
-def main_agent_prepare_task(
-    client: Any,
-    manager_model: str,
-    user_task: str,
-    goal: str,
-    session_manager: SessionManager | None = None,
-    session_limit: int = 8,
-) -> str:
-    payload = {
-        "goal": goal,
-        "user_task": user_task,
-    }
-    user_content = json.dumps(payload, ensure_ascii=False)
-    messages = [{"role": "system", "content": MAIN_AGENT_SYSTEM_PROMPT}]
-    if session_manager is not None:
-        messages.extend(session_manager.get_recent(session_limit))
-    messages.append({"role": "user", "content": user_content})
-    try:
-        chat_result = chat_with_json_extraction(
-            client=client,
-            model=manager_model,
-            messages=messages,
-            response_format={"type": "json_object"},
-            temperature=0,
-        )
-        rewritten = extract_visible_text(chat_result)
-        output = parse_main_agent_output(rewritten, user_task)
-        result = str(output.get("content") or user_task)
-        if session_manager is not None:
-            session_manager.add_messages(
-                [
-                    {"role": "user", "content": user_content},
-                    {"role": "assistant", "content": result},
-                ]
-            )
-        return result
-    except Exception:
-        logging.getLogger(__name__).exception("Main agent task rewrite failed, fallback to user task")
-        return user_task
 
 
 def build_round_messages(message: str, codex_result: dict[str, Any], decision: dict[str, Any]) -> list[dict[str, Any]]:
@@ -285,8 +244,6 @@ class AgentLoopRunnerPort(Protocol):
 
     def request_input(self, kind: str) -> str | None: ...
 
-    def emit_event(self, event: str, payload: dict[str, Any] | None = None) -> None: ...
-
     def run_codex_exec(self, **kwargs: Any) -> dict[str, Any]: ...
 
     def merge_codex_worktree(self, **kwargs: Any) -> dict[str, Any]: ...
@@ -318,7 +275,6 @@ class AgentLoopRunnerCallbacks:
         self,
         *,
         request_input: Any,
-        emit_event: Any,
         run_codex_exec: Any,
         merge_codex_worktree: Any,
         freeze_activity_summary: Any,
@@ -332,7 +288,6 @@ class AgentLoopRunnerCallbacks:
         task_cancelled_history_entry: str,
     ) -> None:
         self._request_input = request_input
-        self._emit_event = emit_event
         self._run_codex_exec = run_codex_exec
         self._merge_codex_worktree = merge_codex_worktree
         self._freeze_activity_summary = freeze_activity_summary
@@ -347,9 +302,6 @@ class AgentLoopRunnerCallbacks:
 
     def request_input(self, kind: str) -> str | None:
         return self._request_input(kind)
-
-    def emit_event(self, event: str, payload: dict[str, Any] | None = None) -> None:
-        self._emit_event(event, payload if payload is not None else {})
 
     def run_codex_exec(self, **kwargs: Any) -> dict[str, Any]:
         return self._run_codex_exec(**kwargs)
@@ -410,11 +362,9 @@ class AgentLoopRunner:
     ) -> None:
         self.main_agent_loop = main_agent_loop
         self.queues = queues
-        self.port = port
 
         # Keep local bindings to reduce call-site churn and preserve current behavior.
         self.request_input = port.request_input
-        self.emit_event = port.emit_event
         self.run_codex_exec = port.run_codex_exec
         self.merge_codex_worktree = port.merge_codex_worktree
         self.freeze_activity_summary = port.freeze_activity_summary
@@ -426,6 +376,9 @@ class AgentLoopRunner:
         self.write_conversation_log = port.write_conversation_log
         self.append_prompt_history = port.append_prompt_history
         self.task_cancelled_history_entry = port.task_cancelled_history_entry
+
+    def emit_event(self, event: str, payload: dict[str, Any] | None = None) -> None:
+        self.queues.emit_event(event=event, payload=payload)
 
     @staticmethod
     def _extract_next_message(decision: dict[str, Any]) -> str:

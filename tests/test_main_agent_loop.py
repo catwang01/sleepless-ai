@@ -161,35 +161,6 @@ def test_main_agent_loop_explain_user_message_extracts_to_user_json(monkeypatch)
     assert result == "Please clarify the target branch"
 
 
-def test_main_agent_loop_keeps_backward_compatibility_for_old_schema(monkeypatch) -> None:
-    def _fake_chat_with_json_extraction(**kwargs):  # noqa: ANN003
-        del kwargs
-        return {
-            "response": SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(
-                            content='{"to_user": "", "to_sub_agent": "Implement endpoint and add tests"}'
-                        )
-                    )
-                ]
-            )
-        }
-
-    monkeypatch.setattr(main_agent_loop_module, "chat_with_json_extraction", _fake_chat_with_json_extraction)
-
-    loop = MainAgentLoop(
-        client=object(),
-        manager_model="gpt-5.4-mini",
-        system_prompt="system prompt",
-    )
-
-    plan = loop.explain_user_message_plan(user_message="raw task", goal="goal")
-
-    assert plan["route"] == "sub_agent"
-    assert plan["content"] == "Implement endpoint and add tests"
-
-
 def test_agent_loop_runner_extract_next_message_prefers_next_message() -> None:
     decision = {
         "next_message": "  keep going with tests  ",
@@ -216,7 +187,6 @@ def test_agent_loop_runner_emit_codex_result_events_emits_final_or_stderr() -> N
         queues=SimpleNamespace(),
         port=AgentLoopRunnerCallbacks(
             request_input=lambda kind: None,
-            emit_event=lambda event, payload: events.append((event, payload)),
             run_codex_exec=lambda **kwargs: {},
             merge_codex_worktree=lambda **kwargs: {},
             freeze_activity_summary=lambda value: value,
@@ -230,6 +200,7 @@ def test_agent_loop_runner_emit_codex_result_events_emits_final_or_stderr() -> N
             task_cancelled_history_entry="cancelled",
         ),
     )
+    runner.queues.emit_event = lambda event, payload=None, channel="stdout": events.append((event, payload or {}))
 
     runner._emit_codex_result_events(
         round_number=1,

@@ -119,66 +119,6 @@ class DefaultAgentLoop(AgentLoop):
             lines.append(f"  sla resume --config {quoted_config} {quoted_log_path}")
             return lines
 
-        def _render_event(event: str, payload: dict[str, Any]) -> str | None:
-            if event == "plain_text":
-                return str(payload.get("text") or "")
-            if event == "statusline_update":
-                if runtime is None:
-                    return None
-                worktree_name = _resolve_statusline_worktree_name(runtime.repo_path, payload.get("worktree_session"))
-                self.set_prompt_statusline(
-                    _render_statusline(
-                        worktree_name,
-                        int(payload.get("total_tokens") or 0),
-                        active_session_id,
-                        "",
-                    )
-                )
-                return None
-            if event == "statusline_clear":
-                self.clear_prompt_statusline()
-                return None
-            if event == "request_input":
-                return None
-            if event == "worktree_merged":
-                return f"[Worktree] merged by {payload.get('trigger')}: {payload.get('merged_branch')}"
-            if event == "worktree_merge_skipped":
-                return f"[Worktree] merge skipped by {payload.get('trigger')}: {payload.get('reason')}"
-            if event == "worktree_merge_failed":
-                return f"[Worktree] merge failed by {payload.get('trigger')}: {payload.get('detail')}"
-            if event == "main_agent_message":
-                return f"[Main Agent] message for codex:\n{payload.get('message') or ''}"
-            if event == "round_message":
-                return f"\n[Round {payload.get('round')}] message: {payload.get('message') or ''}"
-            if event == "round_codex_returncode":
-                return f"[Round {payload.get('round')}] codex returncode: {payload.get('returncode')}"
-            if event == "round_codex_final":
-                return f"[Round {payload.get('round')}] codex final:\n{payload.get('final') or ''}"
-            if event == "round_codex_stderr_tail":
-                return f"[Round {payload.get('round')}] codex stderr tail:\n{payload.get('stderr_tail') or ''}"
-            if event == "round_codex_actions":
-                return f"[Round {payload.get('round')}] codex actions: {payload.get('summary') or ''}"
-            if event == "round_codex_tokens":
-                return f"[Round {payload.get('round')}] codex tokens: {payload.get('summary') or ''}"
-            if event == "round_judge":
-                return f"[Round {payload.get('round')}] judge: {payload.get('decision') or ''}"
-            if event == "judge_user_prompt":
-                return f"\n[Judge -> User] {payload.get('prompt') or ''}"
-            if event == "conversation_log_written":
-                return f"Conversation log written to: {payload.get('path')}"
-            if event == "conversation_json_endpoint":
-                return "Conversation JSON endpoint (when UI is running): /api/conversation"
-            return str(payload.get("text") or "")
-
-        def _render_pending_events() -> None:
-            for item in queues.drain_agent_to_render():
-                rendered = _render_event(item.event, item.payload)
-                if rendered is not None:
-                    print(rendered)
-
-        def _emit_event(event: str, payload: dict[str, Any] | None = None, *, channel: str = "stdout") -> None:
-            queues.emit_event(event=event, payload=payload, channel=channel)
-
         def _request_input(kind: str) -> str | None:
             if kind == "next_task_after_done":
                 return self.prompt_next_task_after_done()
@@ -192,7 +132,7 @@ class DefaultAgentLoop(AgentLoop):
         if runtime.notifications_enabled:
             backend_error = validate_desktop_notification_backend()
             if backend_error is not None:
-                _emit_event("plain_text", {"text": f"Notification backend unavailable: {backend_error}"})
+                queues.emit_event("plain_text", {"text": f"Notification backend unavailable: {backend_error}"})
         queues.subscribe(
             TuiEventObserver(
                 runtime_provider=lambda: runtime,
@@ -204,13 +144,13 @@ class DefaultAgentLoop(AgentLoop):
         session_repository = self.session_repository_factory(runtime.repo_path / ".sla" / "sessions")
 
         if not runtime.api_key:
-            _emit_event("plain_text", {"text": "Missing API key. Provide manager.api_key in config, or --api-key."})
+            queues.emit_event("plain_text", {"text": "Missing API key. Provide manager.api_key in config, or --api-key."})
             return 2
 
         client = self.openai_client_factory(api_key=runtime.api_key, base_url=runtime.base_url)
         next_message_seed = runtime.task.strip() if runtime.task else None
         if runtime.task is not None and not next_message_seed:
-            _emit_event("plain_text", {"text": "Empty message."})
+            queues.emit_event("plain_text", {"text": "Empty message."})
             return 2
 
         active_session_id = SessionManager.normalize_session_id(self.resolve_resume_session_id(runtime.resume))
@@ -225,7 +165,7 @@ class DefaultAgentLoop(AgentLoop):
                 }
 
         if runtime.resume and not active_session_id:
-            _emit_event(
+            queues.emit_event(
                 "plain_text",
                 {
                     "text": "Invalid --resume value. Provide a non-empty session id, or a conversation log with session.id ."
@@ -234,7 +174,7 @@ class DefaultAgentLoop(AgentLoop):
             return 2
 
         if active_session_id:
-            _emit_event("plain_text", {"text": f"Resume session: {active_session_id}"})
+            queues.emit_event("plain_text", {"text": f"Resume session: {active_session_id}"})
 
         system_prompt = build_main_agent_system_prompt(
             base_prompt=self.main_agent_system_prompt,
@@ -254,7 +194,6 @@ class DefaultAgentLoop(AgentLoop):
             queues=queues,
             port=AgentLoopRunnerCallbacks(
                 request_input=_request_input,
-                emit_event=_emit_event,
                 run_codex_exec=self.run_codex_exec,
                 merge_codex_worktree=self.merge_codex_worktree,
                 freeze_activity_summary=self.freeze_activity_summary,
