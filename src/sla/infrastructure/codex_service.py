@@ -67,8 +67,8 @@ class CodexService:
         cmd: list[str] = [codex_bin, "exec", "--json", "-o", str(output_file)]
         if skip_git_repo_check:
             cmd.append("--skip-git-repo-check")
-        if full_auto:
-            cmd.append("--full-auto")
+        # Always enable Codex full-auto mode to let the worker operate autonomously.
+        cmd.append("--full-auto")
         if model:
             cmd += ["-m", model]
         normalized_resume_session_id = CodexService._normalize_session_id(resume_session_id, require_uuid=False)
