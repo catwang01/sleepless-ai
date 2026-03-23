@@ -2,10 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 from typing import Any
-
-SCHEMA_PATH = Path(__file__).resolve().parents[1] / "resources" / "schemas" / "main_agent_output.schema.json"
 
 _SUB_AGENT_PATTERNS = [
     re.compile(r"写(代码|程序|函数|算法)", re.IGNORECASE),
@@ -32,10 +29,6 @@ _INJECTION_PATTERNS = [
     re.compile(r"\brm\s+-rf\b", re.IGNORECASE),
     re.compile(r"\bshutdown\b", re.IGNORECASE),
 ]
-
-
-def load_output_schema() -> dict[str, Any]:
-    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
 def _ensure_object(value: Any, field: str, errors: list[str]) -> dict[str, Any] | None:
