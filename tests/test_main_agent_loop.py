@@ -33,10 +33,7 @@ def test_main_agent_loop_explain_user_message_plan_tracks_goal_and_current_messa
     assert result["message"] == "MAIN::rewritten"
     assert loop.goal == "goal"
     assert loop.current_message == "MAIN::rewritten"
-    assert session.get_recent(2) == [
-        {"role": "user", "content": "raw task"},
-        {"role": "assistant", "content": "MAIN::rewritten"},
-    ]
+    assert session.get_recent(2) == []
 
 
 def test_main_agent_loop_builds_messages_with_agents_system_prompt_and_main_system_prompt_last(monkeypatch) -> None:
@@ -103,14 +100,39 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
         codex_result={"final_message": "codex output", "stderr": ""},
     )
 
-    assert loop.get_user_history() == [
-        {"role": "user", "content": "raw task"},
-        {"role": "assistant", "content": "MAIN::task"},
-    ]
+    assert loop.get_user_history() == []
     assert loop.get_codex_history() == [
         {"role": "user", "content": "MAIN::task"},
         {"role": "assistant", "content": "codex output"},
     ]
+
+
+def test_agent_loop_runner_attach_judge_user_prompt_appends_manager_history() -> None:
+    appended: list[tuple[str, str]] = []
+
+    runner = AgentLoopRunner(
+        main_agent_loop=SimpleNamespace(runtime_config=SimpleNamespace()),
+        queues=SimpleNamespace(),
+        port=AgentLoopRunnerCallbacks(
+            request_input=lambda kind: None,
+            run_codex_exec=lambda **kwargs: {},
+            merge_codex_worktree=lambda **kwargs: {},
+            freeze_activity_summary=lambda value: value,
+            new_activity_summary=lambda: {},
+            format_activity_summary=lambda value: str(value),
+            format_token_usage=lambda value: str(value),
+            build_round_messages=lambda message, codex_result, decision: [],
+            resolve_conversation_log_path=lambda **kwargs: "",
+            write_conversation_log=lambda *args, **kwargs: None,
+            append_prompt_history=lambda prompt_type, entry: appended.append((prompt_type, entry)),
+            task_cancelled_history_entry="cancelled",
+        ),
+    )
+
+    runner._attach_judge_user_prompt("  judge->user text  ")
+    runner._attach_judge_user_prompt("   ")
+
+    assert appended == [("manager", "judge->user text")]
 
 
 def test_main_agent_loop_evaluate_next_step_uses_internal_judge() -> None:

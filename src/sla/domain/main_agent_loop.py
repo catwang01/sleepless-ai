@@ -212,12 +212,6 @@ class MainAgentLoop:
             result = fallback_output_for_message(user_message)
 
         content = str(result.get("message") or user_message)
-        self.user_session_manager.add_messages(
-            [
-                {"role": "user", "content": user_content},
-                {"role": "assistant", "content": content},
-            ]
-        )
         self.current_plan = result
         self.current_message = content
         return result
@@ -466,6 +460,12 @@ class AgentLoopRunner:
                 },
             )
 
+    def _attach_judge_user_prompt(self, prompt: str) -> None:
+        normalized = prompt.strip()
+        if not normalized:
+            return
+        self.append_prompt_history("manager", normalized)
+
     def _sync_log_path(
         self,
         *,
@@ -697,6 +697,7 @@ class AgentLoopRunner:
                             {"round": round_number, "decision": json.dumps(decision, ensure_ascii=False)},
                         )
                         judge_user_prompt = self.main_agent_loop.extract_user_prompt(decision)
+                        self._attach_judge_user_prompt(judge_user_prompt)
 
                         round_record = {
                             "round": round_number,
