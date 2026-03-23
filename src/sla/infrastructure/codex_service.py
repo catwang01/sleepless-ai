@@ -93,6 +93,8 @@ class CodexService:
                 check=False,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
                 env=env,
             )
@@ -120,6 +122,8 @@ class CodexService:
             stdout=self._subprocess.PIPE,
             stderr=self._subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
             env=env,
         )
