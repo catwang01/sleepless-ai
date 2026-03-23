@@ -173,11 +173,7 @@ class MainAgentLoop:
     def _build_main_agent_output(self, *, user_message: str, goal: str | None = None) -> dict[str, Any]:
         resolved_goal = goal if isinstance(goal, str) and goal.strip() else user_message
         self.goal = resolved_goal
-        payload = {
-            "goal": resolved_goal,
-            "user_message": user_message,
-        }
-        user_content = json.dumps(payload, ensure_ascii=False)
+        user_content = user_message
         messages = [{"role": "system", "content": self.system_prompt}]
         messages.extend(self.user_session_manager.get_recent(self.session_limit))
         messages.append({"role": "user", "content": user_content})

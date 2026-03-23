@@ -34,7 +34,7 @@ def test_main_agent_loop_explain_user_message_plan_tracks_goal_and_current_messa
     assert loop.goal == "goal"
     assert loop.current_message == "MAIN::rewritten"
     assert session.get_recent(2) == [
-        {"role": "user", "content": '{"goal": "goal", "user_message": "raw task"}'},
+        {"role": "user", "content": "raw task"},
         {"role": "assistant", "content": "MAIN::rewritten"},
     ]
 
@@ -68,7 +68,7 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
     )
 
     assert loop.get_user_history() == [
-        {"role": "user", "content": '{"goal": "goal", "user_message": "raw task"}'},
+        {"role": "user", "content": "raw task"},
         {"role": "assistant", "content": "MAIN::task"},
     ]
     assert loop.get_codex_history() == [
