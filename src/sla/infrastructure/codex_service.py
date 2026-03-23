@@ -7,8 +7,9 @@ import os
 import re
 import shlex
 import subprocess
+import time
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 from typing import Any, Callable, Optional, TextIO
 
 
@@ -152,6 +153,17 @@ class CodexService:
         )
         stdout_chunks: list[str] = []
         stderr_chunks: list[str] = []
+        last_output_at = time.monotonic()
+        last_output_lock = Lock()
+
+        def _touch_output_time() -> None:
+            nonlocal last_output_at
+            with last_output_lock:
+                last_output_at = time.monotonic()
+
+        def _read_last_output_time() -> float:
+            with last_output_lock:
+                return last_output_at
 
         def _drain(
             stream: Optional[TextIO],
@@ -165,6 +177,7 @@ class CodexService:
                 if line == "":
                     break
                 chunks.append(line)
+                _touch_output_time()
                 if on_line is not None:
                     on_line(line)
 
@@ -182,12 +195,21 @@ class CodexService:
             stdin_stream.close()
 
         returncode: int
+        timed_out = False
         try:
-            returncode = proc.wait(timeout=timeout)
-        except self._subprocess.TimeoutExpired:
-            proc.kill()
-            returncode = 124
-            stderr_chunks.append(f"\nTimed out after {timeout}s")
+            while True:
+                polled = proc.poll()
+                if polled is not None:
+                    returncode = int(polled)
+                    break
+                if timeout >= 0 and time.monotonic() - _read_last_output_time() > timeout:
+                    proc.kill()
+                    returncode = 124
+                    timed_out = True
+                    break
+                time.sleep(0.05)
+            if timed_out:
+                stderr_chunks.append(f"\nIdle timed out after {timeout}s without output")
         finally:
             out_thread.join(timeout=1)
             err_thread.join(timeout=1)
