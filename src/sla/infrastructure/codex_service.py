@@ -76,7 +76,7 @@ class CodexService:
             cmd += ["resume", normalized_resume_session_id, prompt]
         else:
             cmd.append(prompt)
-        print(cmd)
+        logger.debug(cmd)
         return cmd
 
     def run_exec_once(
