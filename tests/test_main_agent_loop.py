@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from sla.domain.main_agent_loop import MainAgentLoop
+from sla.domain.main_agent_loop import AgentLoopRunner, MainAgentLoop
 from sla.infrastructure.session_manager import SessionManager
 import sla.domain.main_agent_loop as main_agent_loop_module
 
@@ -188,3 +188,59 @@ def test_main_agent_loop_keeps_backward_compatibility_for_old_schema(monkeypatch
 
     assert plan["route"] == "sub_agent"
     assert plan["content"] == "Implement endpoint and add tests"
+
+
+def test_agent_loop_runner_extract_next_message_prefers_next_message() -> None:
+    decision = {
+        "next_message": "  keep going with tests  ",
+        "next_task": "fallback task",
+    }
+
+    assert AgentLoopRunner._extract_next_message(decision) == "keep going with tests"
+
+
+def test_agent_loop_runner_extract_next_message_falls_back_to_next_task() -> None:
+    decision = {
+        "next_message": "   ",
+        "next_task": "  fix lint and rerun  ",
+    }
+
+    assert AgentLoopRunner._extract_next_message(decision) == "fix lint and rerun"
+
+
+def test_agent_loop_runner_emit_codex_result_events_emits_final_or_stderr() -> None:
+    events: list[tuple[str, dict[str, object]]] = []
+
+    runner = AgentLoopRunner(
+        main_agent_loop=SimpleNamespace(runtime_config=SimpleNamespace()),
+        queues=SimpleNamespace(),
+        request_input=lambda kind: None,
+        emit_event=lambda event, payload: events.append((event, payload)),
+        run_codex_exec=lambda **kwargs: {},
+        merge_codex_worktree=lambda **kwargs: {},
+        freeze_activity_summary=lambda value: value,
+        new_activity_summary=lambda: {},
+        format_activity_summary=lambda value: str(value),
+        format_token_usage=lambda value: str(value),
+        build_round_messages=lambda message, codex_result, decision: [],
+        resolve_conversation_log_path=lambda **kwargs: "",
+        write_conversation_log=lambda *args, **kwargs: None,
+        append_prompt_history=lambda *args, **kwargs: None,
+        task_cancelled_history_entry="cancelled",
+    )
+
+    runner._emit_codex_result_events(
+        round_number=1,
+        codex_result={"returncode": 0, "final_message": "done", "stderr": ""},
+    )
+    runner._emit_codex_result_events(
+        round_number=2,
+        codex_result={"returncode": 1, "final_message": "", "stderr": "line1\nline2"},
+    )
+
+    assert events == [
+        ("round_codex_returncode", {"round": 1, "returncode": 0}),
+        ("round_codex_final", {"round": 1, "final": "done"}),
+        ("round_codex_returncode", {"round": 2, "returncode": 1}),
+        ("round_codex_stderr_tail", {"round": 2, "stderr_tail": "line1\nline2"}),
+    ]

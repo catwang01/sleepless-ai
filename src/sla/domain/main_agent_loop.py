@@ -329,6 +329,67 @@ class AgentLoopRunner:
         self.append_prompt_history = append_prompt_history
         self.task_cancelled_history_entry = task_cancelled_history_entry
 
+    @staticmethod
+    def _extract_next_message(decision: dict[str, Any]) -> str:
+        next_message_value = decision.get("next_message")
+        if isinstance(next_message_value, str) and next_message_value.strip():
+            return next_message_value.strip()
+        next_task_value = decision.get("next_task")
+        if isinstance(next_task_value, str) and next_task_value.strip():
+            return next_task_value.strip()
+        return ""
+
+    def _resolve_plan_message(self, *, user_message: str, goal: str) -> tuple[str, str]:
+        main_plan = self.main_agent_loop.explain_user_message_plan(user_message=user_message, goal=goal)
+        route_value = str(main_plan.get("route") or "user")
+        current_message = str(main_plan.get("content") or user_message)
+        return route_value, current_message
+
+    def _emit_routed_message(self, *, route_value: str, message: str) -> bool:
+        if route_value == "user":
+            self.emit_event("plain_text", {"text": f"main agent> {message}"})
+            return True
+        self.emit_event("main_agent_message", {"message": message})
+        return False
+
+    def _emit_codex_result_events(self, *, round_number: int, codex_result: dict[str, Any]) -> None:
+        self.emit_event(
+            "round_codex_returncode",
+            {"round": round_number, "returncode": codex_result["returncode"]},
+        )
+        if codex_result["final_message"]:
+            self.emit_event(
+                "round_codex_final",
+                {"round": round_number, "final": codex_result["final_message"]},
+            )
+            return
+        if codex_result["stderr"]:
+            self.emit_event(
+                "round_codex_stderr_tail",
+                {
+                    "round": round_number,
+                    "stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
+                },
+            )
+
+    def _sync_log_path(
+        self,
+        *,
+        conversation_session: SessionManager,
+        conversation_log_arg: str,
+        sla_session_id: str,
+        conversation_log_path: Path,
+        flush_on_change: bool,
+    ) -> Path:
+        resolved = conversation_session.sync_conversation_log_path(
+            path_text=conversation_log_arg,
+            resolve_conversation_log_path=self.resolve_conversation_log_path,
+            session_id=sla_session_id,
+        )
+        if resolved != conversation_log_path and flush_on_change:
+            conversation_session.flush()
+        return resolved
+
     def _push_render_input(self, raw: str | None) -> None:
         if raw is None:
             self.queues.push(RenderToAgentEvent.exit())
@@ -468,9 +529,7 @@ class AgentLoopRunner:
                 user_message = incoming.data.get("text") if isinstance(incoming.data.get("text"), str) else ""
 
                 goal = user_message
-                main_plan = self.main_agent_loop.explain_user_message_plan(user_message=user_message, goal=goal)
-                route_value = str(main_plan.get("route") or "user")
-                current_message = str(main_plan.get("content") or user_message)
+                route_value, current_message = self._resolve_plan_message(user_message=user_message, goal=goal)
                 session_round_count = 0
                 final_status = "max_rounds_reached"
                 exit_code = 1
@@ -478,11 +537,9 @@ class AgentLoopRunner:
                 previous_message = current_message
                 return_to_task_prompt = False
 
-                if route_value == "user":
-                    self.emit_event("plain_text", {"text": f"main agent> {current_message}"})
+                if self._emit_routed_message(route_value=route_value, message=current_message):
                     had_user_response = True
                     continue
-                self.emit_event("main_agent_message", {"message": current_message})
 
                 try:
                     while True:
@@ -520,23 +577,7 @@ class AgentLoopRunner:
                         statusline_total_tokens += _extract_total_tokens(codex_result.get("token_usage"))
                         _refresh_statusline()
 
-                        self.emit_event(
-                            "round_codex_returncode",
-                            {"round": round_number, "returncode": codex_result["returncode"]},
-                        )
-                        if codex_result["final_message"]:
-                            self.emit_event(
-                                "round_codex_final",
-                                {"round": round_number, "final": codex_result["final_message"]},
-                            )
-                        elif codex_result["stderr"]:
-                            self.emit_event(
-                                "round_codex_stderr_tail",
-                                {
-                                    "round": round_number,
-                                    "stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
-                                },
-                            )
+                        self._emit_codex_result_events(round_number=round_number, codex_result=codex_result)
 
                         self.main_agent_loop.record_codex_exchange(codex_task=current_message, codex_result=codex_result)
                         activity_summary = codex_result.get("activity_summary") or self.freeze_activity_summary(self.new_activity_summary())
@@ -585,14 +626,15 @@ class AgentLoopRunner:
                             status="running",
                             codex_session_id=running_session_id,
                         )
-                        resolved_running_path = conversation_session.sync_conversation_log_path(
-                            path_text=conversation_log_arg,
-                            resolve_conversation_log_path=self.resolve_conversation_log_path,
-                            session_id=sla_session_id,
+                        resolved_running_path = self._sync_log_path(
+                            conversation_session=conversation_session,
+                            conversation_log_arg=conversation_log_arg,
+                            sla_session_id=sla_session_id,
+                            conversation_log_path=conversation_log_path,
+                            flush_on_change=True,
                         )
                         if resolved_running_path != conversation_log_path:
                             conversation_log_path = resolved_running_path
-                            conversation_session.flush()
 
                         if decision["done"]:
                             if judge_user_prompt:
@@ -609,33 +651,22 @@ class AgentLoopRunner:
                                 session_round_count = 0
                                 next_goal = follow_up.data.get("text") if isinstance(follow_up.data.get("text"), str) else ""
                                 goal = next_goal
-                                main_plan = self.main_agent_loop.explain_user_message_plan(user_message=next_goal, goal=goal)
-                                route_value = str(main_plan.get("route") or "user")
-                                current_message = str(main_plan.get("content") or next_goal)
-                                if route_value == "user":
-                                    self.emit_event("plain_text", {"text": f"main agent> {current_message}"})
+                                route_value, current_message = self._resolve_plan_message(user_message=next_goal, goal=goal)
+                                if self._emit_routed_message(route_value=route_value, message=current_message):
                                     had_user_response = True
                                     continue
-                                self.emit_event("main_agent_message", {"message": current_message})
                                 break
                             if final_status == "done":
                                 break
                             continue
 
-                        next_message = ""
-                        next_message_value = decision.get("next_message")
-                        if isinstance(next_message_value, str) and next_message_value.strip():
-                            next_message = next_message_value.strip()
-                        elif isinstance(decision.get("next_task"), str) and decision.get("next_task").strip():
-                            next_message = decision.get("next_task").strip()
+                        next_message = self._extract_next_message(decision)
                         if not next_message:
                             self.emit_event("plain_text", {"text": "\nStop: judge did not provide next_message/next_task."})
                             final_status = "missing_next_task"
                             exit_code = 1
                             break
-                        main_plan = self.main_agent_loop.explain_user_message_plan(user_message=next_message, goal=goal)
-                        route_value = str(main_plan.get("route") or "user")
-                        current_message = str(main_plan.get("content") or next_message)
+                        route_value, current_message = self._resolve_plan_message(user_message=next_message, goal=goal)
                         if current_message == previous_message:
                             repeated_message_count += 1
                         else:
@@ -646,12 +677,10 @@ class AgentLoopRunner:
                             final_status = "detected_loop"
                             exit_code = 1
                             break
-                        if route_value == "user":
-                            self.emit_event("plain_text", {"text": f"main agent> {current_message}"})
+                        if self._emit_routed_message(route_value=route_value, message=current_message):
                             had_user_response = True
                             return_to_task_prompt = True
                             break
-                        self.emit_event("main_agent_message", {"message": current_message})
                         self.main_agent_loop.set_current_message(current_message)
                 except KeyboardInterrupt:
                     self.append_prompt_history("task", self.task_cancelled_history_entry)
@@ -676,10 +705,12 @@ class AgentLoopRunner:
             status=final_status,
             codex_session_id=latest_session_id,
         )
-        resolved_final_path = conversation_session.sync_conversation_log_path(
-            path_text=conversation_log_arg,
-            resolve_conversation_log_path=self.resolve_conversation_log_path,
-            session_id=sla_session_id,
+        resolved_final_path = self._sync_log_path(
+            conversation_session=conversation_session,
+            conversation_log_arg=conversation_log_arg,
+            sla_session_id=sla_session_id,
+            conversation_log_path=conversation_log_path,
+            flush_on_change=False,
         )
         if resolved_final_path != conversation_log_path:
             conversation_log_path = resolved_final_path
