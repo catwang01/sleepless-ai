@@ -107,11 +107,52 @@ def test_main_agent_loop_maintains_separate_user_and_codex_histories(monkeypatch
     ]
 
 
-def test_agent_loop_runner_attach_judge_user_prompt_appends_manager_history() -> None:
-    appended: list[tuple[str, str]] = []
+def test_main_agent_loop_record_codex_exchange_deduplicates_existing_subagent_instruction() -> None:
+    codex_session = SessionManager(max_messages=4)
+    loop = MainAgentLoop(
+        client=object(),
+        manager_model="gpt-5.4-mini",
+        system_prompt="system prompt",
+        codex_session_manager=codex_session,
+        codex_session_limit=5,
+    )
+
+    loop.record_subagent_instruction("fix flaky test")
+    loop.record_codex_exchange(
+        codex_task="fix flaky test",
+        codex_result={"final_message": "done", "stderr": ""},
+    )
+
+    assert loop.get_codex_history() == [
+        {"role": "user", "content": "fix flaky test"},
+        {"role": "assistant", "content": "done"},
+    ]
+
+
+def test_main_agent_loop_record_user_visible_message_adds_assistant_history() -> None:
+    session = SessionManager(max_messages=4)
+
+    loop = MainAgentLoop(
+        client=object(),
+        manager_model="gpt-5.4-mini",
+        system_prompt="system prompt",
+        session_manager=session,
+    )
+
+    loop.record_user_visible_message("  hello user  ")
+    loop.record_user_visible_message("   ")
+
+    assert session.get_recent(2) == [{"role": "assistant", "content": "hello user"}]
+
+
+def test_agent_loop_runner_record_judge_user_prompt_for_user_routes_to_main_agent_history() -> None:
+    seen: list[str] = []
 
     runner = AgentLoopRunner(
-        main_agent_loop=SimpleNamespace(runtime_config=SimpleNamespace()),
+        main_agent_loop=SimpleNamespace(
+            runtime_config=SimpleNamespace(),
+            record_user_visible_message=lambda message: seen.append(message),
+        ),
         queues=SimpleNamespace(),
         port=AgentLoopRunnerCallbacks(
             request_input=lambda kind: None,
@@ -124,15 +165,15 @@ def test_agent_loop_runner_attach_judge_user_prompt_appends_manager_history() ->
             build_round_messages=lambda message, codex_result, decision: [],
             resolve_conversation_log_path=lambda **kwargs: "",
             write_conversation_log=lambda *args, **kwargs: None,
-            append_prompt_history=lambda prompt_type, entry: appended.append((prompt_type, entry)),
+            append_prompt_history=lambda *args, **kwargs: None,
             task_cancelled_history_entry="cancelled",
         ),
     )
 
-    runner._attach_judge_user_prompt("  judge->user text  ")
-    runner._attach_judge_user_prompt("   ")
+    runner._record_judge_user_prompt_for_user("  judge->user text  ")
+    runner._record_judge_user_prompt_for_user("   ")
 
-    assert appended == [("manager", "judge->user text")]
+    assert seen == ["judge->user text"]
 
 
 def test_main_agent_loop_evaluate_next_step_uses_internal_judge() -> None:
@@ -306,6 +347,45 @@ def test_agent_loop_runner_resolve_plan_message_validates_to_type() -> None:
 
     assert route_value == "user"
     assert current_message == "task"
+
+
+def test_agent_loop_runner_emit_routed_message_records_subagent_instruction() -> None:
+    seen: list[str] = []
+    events: list[tuple[str, dict[str, object]]] = []
+
+    runner = AgentLoopRunner(
+        main_agent_loop=SimpleNamespace(
+            runtime_config=SimpleNamespace(),
+            record_subagent_instruction=lambda message: seen.append(message),
+        ),
+        queues=SimpleNamespace(),
+        port=AgentLoopRunnerCallbacks(
+            request_input=lambda kind: None,
+            run_codex_exec=lambda **kwargs: {},
+            merge_codex_worktree=lambda **kwargs: {},
+            freeze_activity_summary=lambda value: value,
+            new_activity_summary=lambda: {},
+            format_activity_summary=lambda value: str(value),
+            format_token_usage=lambda value: str(value),
+            build_round_messages=lambda message, codex_result, decision: [],
+            resolve_conversation_log_path=lambda **kwargs: "",
+            write_conversation_log=lambda *args, **kwargs: None,
+            append_prompt_history=lambda *args, **kwargs: None,
+            task_cancelled_history_entry="cancelled",
+        ),
+    )
+    runner.queues.emit_event = lambda event, payload=None, channel="stdout": events.append((event, payload or {}))
+
+    routed_to_user = runner._emit_routed_message(route_value="user", message="hello user")
+    routed_to_subagent = runner._emit_routed_message(route_value="subagent", message="fix tests")
+
+    assert routed_to_user is True
+    assert routed_to_subagent is False
+    assert seen == ["fix tests"]
+    assert events == [
+        ("plain_text", {"text": "main agent> hello user"}),
+        ("main_agent_message", {"message": "fix tests"}),
+    ]
 
 
 def test_agent_loop_runner_emit_codex_result_events_emits_final_or_stderr() -> None:

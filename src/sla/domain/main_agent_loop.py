@@ -223,6 +223,7 @@ class MainAgentLoop:
         self.current_message = message
 
     def record_codex_exchange(self, *, codex_task: str, codex_result: dict[str, Any]) -> None:
+        normalized_task = (codex_task or "").strip()
         output = ""
         final_message = codex_result.get("final_message")
         if isinstance(final_message, str) and final_message.strip():
@@ -233,12 +234,22 @@ class MainAgentLoop:
                 output = "\n".join(stderr.splitlines()[-20:]).strip()
         if not output:
             output = "[no-codex-output]"
-        self.codex_session_manager.add_messages(
-            [
-                {"role": "user", "content": (codex_task or "").strip()},
-                {"role": "assistant", "content": output},
-            ]
+        recent = self.codex_session_manager.get_recent(1)
+        has_task_as_last_user_message = bool(
+            normalized_task
+            and recent
+            and recent[-1].get("role") == "user"
+            and recent[-1].get("content") == normalized_task
         )
+        if not has_task_as_last_user_message and normalized_task:
+            self.codex_session_manager.add_message(role="user", content=normalized_task)
+        self.codex_session_manager.add_message(role="assistant", content=output)
+
+    def record_subagent_instruction(self, message: str) -> None:
+        normalized = (message or "").strip()
+        if not normalized:
+            return
+        self.codex_session_manager.add_message(role="user", content=normalized)
 
     def evaluate_next_step(self, *, goal: str, last_task: str, codex_result: dict[str, Any]) -> dict[str, Any]:
         if not callable(self._judge_next_step):
@@ -266,6 +277,12 @@ class MainAgentLoop:
         if isinstance(value, str):
             return value.strip()
         return ""
+
+    def record_user_visible_message(self, message: str) -> None:
+        normalized = (message or "").strip()
+        if not normalized:
+            return
+        self.user_session_manager.add_messages([{"role": "assistant", "content": normalized}])
 
     def get_user_history(self, count: int | None = None) -> list[dict[str, str]]:
         return self.user_session_manager.get_recent(count if count is not None else self.session_limit)
@@ -437,6 +454,7 @@ class AgentLoopRunner:
         if route_value == "user":
             self.emit_event("plain_text", {"text": f"main agent> {message}"})
             return True
+        self.main_agent_loop.record_subagent_instruction(message)
         self.emit_event("main_agent_message", {"message": message})
         return False
 
@@ -460,11 +478,11 @@ class AgentLoopRunner:
                 },
             )
 
-    def _attach_judge_user_prompt(self, prompt: str) -> None:
+    def _record_judge_user_prompt_for_user(self, prompt: str) -> None:
         normalized = prompt.strip()
         if not normalized:
             return
-        self.append_prompt_history("manager", normalized)
+        self.main_agent_loop.record_user_visible_message(normalized)
 
     def _sync_log_path(
         self,
@@ -697,7 +715,6 @@ class AgentLoopRunner:
                             {"round": round_number, "decision": json.dumps(decision, ensure_ascii=False)},
                         )
                         judge_user_prompt = self.main_agent_loop.extract_user_prompt(decision)
-                        self._attach_judge_user_prompt(judge_user_prompt)
 
                         round_record = {
                             "round": round_number,
@@ -736,6 +753,7 @@ class AgentLoopRunner:
 
                         if decision["done"]:
                             if judge_user_prompt:
+                                self._record_judge_user_prompt_for_user(judge_user_prompt)
                                 self.emit_event("judge_user_prompt", {"prompt": judge_user_prompt})
                             while True:
                                 follow_up = self._request_render_message("next_task_after_done")
