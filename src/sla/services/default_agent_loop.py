@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import shlex
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,9 @@ from sla.models.runtime_config import RuntimeConfig
 from sla.presentation.tui.event_observer import TuiEventObserver
 from sla.services.in_memory_agent_render_queue import InMemoryAgentRenderQueue
 from sla.services.notification_service import validate_desktop_notification_backend
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _load_dot_sla_agents_prompt(*, repo_path: Path) -> str | None:
@@ -139,9 +144,17 @@ class DefaultAgentLoop(AgentLoop):
             args=args,
         )
         if runtime.notifications_enabled:
+            queues.emit_event("plain_text", {"text": f"[Notification] initializing on platform: {sys.platform}"})
+            LOGGER.info("Initializing notification backend (platform=%s)", sys.platform)
             backend_error = validate_desktop_notification_backend()
             if backend_error is not None:
                 queues.emit_event("plain_text", {"text": f"Notification backend unavailable: {backend_error}"})
+                LOGGER.warning("Notification backend unavailable: %s", backend_error)
+            else:
+                queues.emit_event("plain_text", {"text": "[Notification] backend ready"})
+                LOGGER.info("Notification backend ready")
+        else:
+            LOGGER.info("Notification backend disabled by config")
         queues.subscribe(
             TuiEventObserver(
                 runtime_provider=lambda: runtime,

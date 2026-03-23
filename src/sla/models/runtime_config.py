@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,8 @@ class RuntimeConfig(BaseModel):
     ui_port: int
     ui_dist_dir: Path | None
     notifications_enabled: bool
+    notify_on_agent_error: bool
+    notify_on_sla_breach: bool
 
     @classmethod
     def from_config_and_args(
@@ -82,7 +85,10 @@ class RuntimeConfig(BaseModel):
             manager_models=manager_models,
         )
         notification_cfg = getattr(config, "notification", None)
+        is_windows = sys.platform.startswith("win")
         notifications_enabled = bool(getattr(notification_cfg, "enabled", True))
+        notify_on_agent_error = bool(getattr(notification_cfg, "notify_on_agent_error", is_windows))
+        notify_on_sla_breach = bool(getattr(notification_cfg, "notify_on_sla_breach", is_windows))
         codex_bin = _resolve_codex_bin(args.codex_bin or config.workers.codex_bin)
         return cls(
             config_path=args.config,
@@ -109,4 +115,6 @@ class RuntimeConfig(BaseModel):
             ui_port=int(args.ui_port),
             ui_dist_dir=Path(args.ui_dist_dir).resolve() if args.ui_dist_dir else None,
             notifications_enabled=notifications_enabled,
+            notify_on_agent_error=notify_on_agent_error,
+            notify_on_sla_breach=notify_on_sla_breach,
         )

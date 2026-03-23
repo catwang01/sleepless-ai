@@ -90,6 +90,8 @@ class NotificationConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = True
+    notify_on_agent_error: bool | None = None
+    notify_on_sla_breach: bool | None = None
 
 
 class SupervisorConfig(BaseModel):
