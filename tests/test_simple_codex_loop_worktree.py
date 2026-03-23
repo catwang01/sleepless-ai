@@ -467,6 +467,140 @@ def test_merge_codex_worktree_resolves_merge_conflicts_preferring_main(monkeypat
     assert ["git", "commit", "--no-edit"] in calls
 
 
+def test_merge_codex_worktree_rebase_failure_includes_stdout(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    worktree_path = tmp_path / ".sla/worktrees" / "loop-1"
+    worktree_path.mkdir(parents=True, exist_ok=True)
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "main":
+            return subprocess.CompletedProcess(cmd, 0, stdout="main_sha\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "codex-loop-1":
+            return subprocess.CompletedProcess(cmd, 0, stdout="worktree_sha\n", stderr="")
+        if cmd[:2] == ["git", "rebase"] and cmd[2:4] == ["-X", "theirs"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="rebase stdout", stderr="rebase stderr")
+        if cmd[:2] == ["git", "diff"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "rebase"] and cmd[2:] == ["--abort"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.merge_codex_worktree(
+        base_repo_path=tmp_path,
+        worktree_session={"path": str(worktree_path), "branch": "codex-loop-1"},
+    )
+
+    assert result["merged"] is False
+    assert result["error"] == "git rebase failed"
+    assert result["stdout"] == "rebase stdout"
+
+
+def test_merge_codex_worktree_merge_failure_includes_stdout(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    worktree_path = tmp_path / ".sla/worktrees" / "loop-1"
+    worktree_path.mkdir(parents=True, exist_ok=True)
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "main":
+            return subprocess.CompletedProcess(cmd, 0, stdout="main_sha\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "codex-loop-1":
+            return subprocess.CompletedProcess(cmd, 0, stdout="worktree_sha\n", stderr="")
+        if cmd[:2] == ["git", "rebase"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="rebased", stderr="")
+        if cmd[:2] == ["git", "merge"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="merge stdout", stderr="merge stderr")
+        if cmd[:2] == ["git", "diff"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.merge_codex_worktree(
+        base_repo_path=tmp_path,
+        worktree_session={"path": str(worktree_path), "branch": "codex-loop-1"},
+    )
+
+    assert result["merged"] is False
+    assert result["error"] == "git merge failed"
+    assert result["stdout"] == "merge stdout"
+
+
+def test_merge_codex_worktree_commit_failure_includes_stdout(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    worktree_path = tmp_path / ".sla/worktrees" / "loop-1"
+    worktree_path.mkdir(parents=True, exist_ok=True)
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "main":
+            return subprocess.CompletedProcess(cmd, 0, stdout="main_sha\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "codex-loop-1":
+            return subprocess.CompletedProcess(cmd, 0, stdout="worktree_sha\n", stderr="")
+        if cmd[:2] == ["git", "rebase"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="rebased", stderr="")
+        if cmd[:2] == ["git", "merge"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
+        if cmd[:2] == ["git", "commit"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="commit stdout", stderr="commit stderr")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.merge_codex_worktree(
+        base_repo_path=tmp_path,
+        worktree_session={"path": str(worktree_path), "branch": "codex-loop-1"},
+    )
+
+    assert result["merged"] is False
+    assert result["error"] == "git merge commit failed"
+    assert result["stdout"] == "commit stdout"
+
+
+def test_merge_codex_worktree_remove_failure_includes_stdout(monkeypatch, tmp_path: Path) -> None:
+    module = _load_module()
+    worktree_path = tmp_path / ".sla/worktrees" / "loop-1"
+    worktree_path.mkdir(parents=True, exist_ok=True)
+
+    def fake_run(cmd, cwd=None, check=False, capture_output=False, text=False, timeout=None, env=None):  # noqa: ANN001
+        _ = cwd, check, capture_output, text, timeout, env
+        if cmd[:2] == ["git", "rev-parse"] and "--abbrev-ref" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "main":
+            return subprocess.CompletedProcess(cmd, 0, stdout="main_sha\n", stderr="")
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "codex-loop-1":
+            return subprocess.CompletedProcess(cmd, 0, stdout="worktree_sha\n", stderr="")
+        if cmd[:2] == ["git", "rebase"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="rebased", stderr="")
+        if cmd[:2] == ["git", "merge"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="merged", stderr="")
+        if cmd[:2] == ["git", "commit"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="commit ok", stderr="")
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="remove stdout", stderr="remove stderr")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.merge_codex_worktree(
+        base_repo_path=tmp_path,
+        worktree_session={"path": str(worktree_path), "branch": "codex-loop-1"},
+    )
+
+    assert result["merged"] is False
+    assert result["error"] == "git worktree remove failed"
+    assert result["stdout"] == "remove stdout"
+
+
 def test_list_conflicted_files_parses_git_output(monkeypatch, tmp_path: Path) -> None:
     module = _load_module()
 
