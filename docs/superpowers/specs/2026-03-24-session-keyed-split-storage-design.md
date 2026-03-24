@@ -50,25 +50,25 @@ Extend persisted session metadata with:
 
 ## Session Key Strategy
 
-Deterministic, readable key format:
+Deterministic, readable key format (without round number):
 
-`<sla_session_id>:<session_type>:<round_number>`
+`<sla_session_id>:<session_type>`
 
 Examples:
 
-1. `sla_001:main_user:3`
-2. `sla_001:main_subagent:3`
+1. `sla_001:main_user`
+2. `sla_001:main_subagent`
 
-This key is stable for the same round and can be computed without global lookups.
+`session_key` is stable for the lifecycle of that session type under the same SLA session.
 
 ## Persistence Strategy
 
-Keep same storage mechanism and directory conventions, but persist two independent session payloads per round.
+Keep same storage mechanism and directory conventions, but persist two independent session payloads (both are long-lived and updated incrementally).
 
 Recommended filenames (derived from `session_key` safely):
 
 1. `.../<init_time>-<sla_session_id>-main_user.json`
-2. `.../<init_time>-<sla_session_id>-main_subagent-r<round>.json`
+2. `.../<init_time>-<sla_session_id>-main_subagent.json`
 
 If current code path is single-log-oriented, introduce a small `SessionPersistenceCoordinator` to dispatch writes to the two payload builders without changing call sites broadly.
 
@@ -76,14 +76,14 @@ If current code path is single-log-oriented, introduce a small `SessionPersisten
 
 For each execution round:
 
-1. Build and persist `main_subagent` session:
+1. Update and persist `main_subagent` session:
  - main agent instruction to subagent
  - subagent response summary/final message
  - judge decision summary used by main loop
-2. Build and persist/update `main_user` session:
+2. Update and persist `main_user` session:
  - user input
  - main agent user-visible response
-3. Add the current round's subagent `session_key` into `main_user.metadata.linked_session_keys` with deduplication.
+3. Ensure subagent `session_key` exists in `main_user.metadata.linked_session_keys` with deduplication.
 
 ## Read/Compatibility Behavior
 
@@ -95,9 +95,10 @@ Backward compatibility rules:
 
 ## Error Handling
 
-1. If subagent session write fails, keep round execution result but emit warning and mark user session system state with persistence error marker.
-2. If user session write fails, fail flush path as today to avoid hiding user-facing transcript loss.
-3. Reference insertion must be idempotent and safe on repeated flush.
+1. Write order is fixed: `main_subagent` first, then `main_user`.
+2. If subagent session write fails, keep round execution result but emit warning and skip user-side link update for that flush attempt.
+3. If user session write fails, fail flush path as today to avoid hiding user-facing transcript loss.
+4. Link insertion must be idempotent and safe on repeated flush or retry.
 
 ## Testing Strategy
 
@@ -108,6 +109,7 @@ Update and extend:
 1. `tests/test_session_manager.py`
  - verifies split payload generation
  - verifies `linked_session_keys` is populated and deduplicated
+ - verifies repeated flush/retry does not duplicate `linked_session_keys`
  - verifies no newly written entry contains `nested_dialogues`
 2. `tests/test_service_session.py`
  - verifies compatibility load for old session payloads
