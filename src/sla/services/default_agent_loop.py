@@ -118,6 +118,7 @@ class DefaultAgentLoop(AgentLoop):
         self.task_cancelled_history_entry = task_cancelled_history_entry
 
     def _handle_errors(self, *, queues: InMemoryAgentRenderQueue, message: str) -> int:
+        """Emit a user-visible error and return the standard CLI failure code."""
         queues.emit_event("plain_text", {"text": message})
         return 2
 
@@ -126,6 +127,7 @@ class DefaultAgentLoop(AgentLoop):
         *,
         args: argparse.Namespace,
     ) -> tuple[DefaultAgentLoopRuntimeContext | None, DefaultAgentLoopState | None, int | None]:
+        """Build runtime context/state and perform early input/config validation."""
         queues = InMemoryAgentRenderQueue()
         runtime = RuntimeConfig.from_config_and_args(
             config=self.load_supervisor_config(Path(args.config) if args.config else None),
@@ -206,6 +208,7 @@ class DefaultAgentLoop(AgentLoop):
         context: DefaultAgentLoopRuntimeContext,
         state: DefaultAgentLoopState,
     ) -> dict[str, Any]:
+        """Execute the main agent runner with prepared callbacks and runtime state."""
         def request_input(kind: str) -> str | None:
             if kind == "next_task_after_done":
                 return self.prompt_next_task_after_done()
@@ -251,6 +254,7 @@ class DefaultAgentLoop(AgentLoop):
         state: DefaultAgentLoopState,
         result: dict[str, Any],
     ) -> int:
+        """Persist session metadata, print resume hints, and return final exit code."""
         latest_session_id = SessionManager.normalize_session_id(result.get("latest_session_id")) or state.active_session_id
         final_worktree_session = normalize_worktree_session(result.get("worktree_session"))
         if latest_session_id:

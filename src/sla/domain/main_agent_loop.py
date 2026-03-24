@@ -565,6 +565,7 @@ class AgentLoopRunner:
         active_session_id: str | None,
         initial_worktree_session: dict[str, Any] | None,
     ) -> tuple[AgentLoopRuntimeContext, AgentLoopState]:
+        """Initialize runner context/state and bootstrap conversation logging/session metadata."""
         runtime = self.main_agent_loop.runtime_config
         if runtime is None:
             raise ValueError("MainAgentLoop.runtime_config is required for AgentLoopRunner")
@@ -625,6 +626,7 @@ class AgentLoopRunner:
         return context, state
 
     def _build_system_prompt(self, *, user_message: str, goal: str) -> tuple[str, str]:
+        """Resolve routed user message and normalized task prompt for the loop."""
         return self._resolve_plan_message(user_message=user_message, goal=goal)
 
     def _merge_worktree_and_emit(self, *, context: AgentLoopRuntimeContext, state: AgentLoopState, trigger: str) -> None:
@@ -665,6 +667,7 @@ class AgentLoopRunner:
         context: AgentLoopRuntimeContext,
         state: AgentLoopState,
     ) -> tuple[str, str | None, dict[str, Any] | None]:
+        """Handle user/render event, including exit/merge commands and next task routing."""
         if incoming.type is RenderToAgentEventType.EXIT:
             if not context.conversation_session.has_rounds() and not state.had_user_response:
                 self.emit_event("plain_text", {"text": "No message provided."})
@@ -700,6 +703,7 @@ class AgentLoopRunner:
         state: AgentLoopState,
         round_number: int,
     ) -> dict[str, Any]:
+        """Run codex execution, sync session/worktree state, and evaluate next-step decision."""
         codex_result = self.run_codex_exec(
             task=state.current_message,
             repo_path=context.repo_path,
@@ -750,6 +754,7 @@ class AgentLoopRunner:
         }
 
     def _stream_response(self, *, round_number: int, codex_result: dict[str, Any], message: str) -> dict[str, Any]:
+        """Emit round events, record exchange, and compute judge decision payload."""
         self._emit_codex_result_events(round_number=round_number, codex_result=codex_result)
         self.main_agent_loop.record_codex_exchange(codex_task=message, codex_result=codex_result)
         activity_summary = codex_result.get("activity_summary") or self.freeze_activity_summary(self.new_activity_summary())
@@ -773,6 +778,7 @@ class AgentLoopRunner:
         return decision
 
     def _save_context(self, *, context: AgentLoopRuntimeContext, state: AgentLoopState) -> dict[str, Any]:
+        """Finalize conversation/session state and return the loop result envelope."""
         latest_session_id = context.conversation_session.resolve_latest_session_id(context.active_session_id)
         context.conversation_session.update_conversation(
             goal=state.goal,

@@ -664,6 +664,7 @@ def _collect_files_to_merge(
     base_repo_path: Path,
     worktree_session: dict[str, Any] | None,
 ) -> tuple[MergeWorktreeContext | None, dict[str, Any] | None]:
+    """Validate and collect merge inputs into a typed worktree context."""
     if worktree_session is None:
         return None, {"merged": False, "skipped": True, "reason": "no_active_worktree"}
 
@@ -703,6 +704,7 @@ def _collect_files_to_merge(
 
 
 def _merge_file_content(context: MergeWorktreeContext, state: MergeWorktreeState) -> dict[str, Any] | None:
+    """Run rebase/merge flow and resolve conflicts while preferring main-branch content."""
     rebase_result = _git_cmd(["rebase", "-X", "theirs", context.branch], cwd=context.base_repo_path)
     if rebase_result.returncode != 0:
         state.rebase_conflicts = _list_conflicted_files(context.base_repo_path)
@@ -801,6 +803,7 @@ def _write_merged_files(
     context: MergeWorktreeContext,
     state: MergeWorktreeState,
 ) -> tuple[str | None, dict[str, Any] | None]:
+    """Finalize squash merge with a commit and return the post-merge main ref."""
     merge_commit = _git_cmd(["commit", "--no-edit"], cwd=context.base_repo_path)
     if merge_commit.returncode != 0:
         return None, {
@@ -825,6 +828,7 @@ def _cleanup_temp_files(
     *,
     main_ref_after: str | None,
 ) -> dict[str, Any] | None:
+    """Remove the temporary worktree and return structured failure details on error."""
     remove_result = _git_cmd(["worktree", "remove", str(context.worktree_path), "--force"], cwd=context.base_repo_path)
     if remove_result.returncode != 0:
         return {
