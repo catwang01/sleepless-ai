@@ -11,6 +11,7 @@ from uuid import uuid4
 from sla.domain.conversation_session import Session as ConversationSession
 from sla.domain.state.system_state import SystemState, WorktreeRuntimeState
 from sla.domain.session_ref import SessionRef
+from sla.infrastructure.session_store import build_session_key, resolve_session_split_paths
 
 
 def _default_write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
@@ -35,7 +36,8 @@ class SessionManager:
         self._auto_flush = bool(auto_flush)
         self._write_conversation_log = write_conversation_log or _default_write_conversation_log
         self._conversation_payload: dict[str, Any] | None = None
-        self._session_entries: list[dict[str, Any]] = []
+        self._main_user_entries: list[dict[str, Any]] = []
+        self._main_subagent_entries: list[dict[str, Any]] = []
         self._rounds: list[dict[str, Any]] = []
         self._path_session = SessionRef.create(session_id=self._session_id)
         self._worktree_session: dict[str, Any] | None = None
@@ -60,6 +62,62 @@ class SessionManager:
 
     def _build_session_ref(self) -> dict[str, str]:
         return self._path_session.to_dict()
+
+    @staticmethod
+    def _dedupe_strings(values: list[str]) -> list[str]:
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            normalized = value.strip() if isinstance(value, str) else ""
+            if not normalized or normalized in seen:
+                continue
+            seen.add(normalized)
+            deduped.append(normalized)
+        return deduped
+
+    def _build_session_keys(self) -> dict[str, str]:
+        session_id = self._path_session.session_id
+        return {
+            "main_user": build_session_key(session_id, "main_user"),
+            "main_subagent": build_session_key(session_id, "main_subagent"),
+        }
+
+    def _build_linked_session_keys(self, *, session_type: str) -> list[str]:
+        session_keys = self._build_session_keys()
+        if session_type == "main_user":
+            return self._dedupe_strings([session_keys["main_subagent"]])
+        if session_type == "main_subagent":
+            return self._dedupe_strings([session_keys["main_user"]])
+        return []
+
+    def _build_session_payload(
+        self,
+        *,
+        session_type: str,
+        entries: list[dict[str, Any]],
+        created_at: str,
+        status: str,
+        codex_session_id: str | None,
+        codex_token_usage_total: dict[str, Any],
+    ) -> dict[str, Any]:
+        session_payload = ConversationSession(
+            session_id=codex_session_id,
+            user_id=None,
+            entries=entries,
+            created_at=created_at,
+            updated_at=self._now_iso(),
+            status=status,
+            metadata={
+                "session_key": self._build_session_keys()[session_type],
+                "session_type": session_type,
+                "linked_session_keys": self._build_linked_session_keys(session_type=session_type),
+                "round_count": self._round_count_from_entries(),
+                "codex_token_usage_total": codex_token_usage_total,
+                "session_ref": self._build_session_ref(),
+                "active_worktree_session": self._worktree_session,
+            },
+        )
+        return session_payload.model_dump(mode="json", exclude_none=True)
 
     def _build_system_state(self, *, codex_session_id: str | None) -> dict[str, Any]:
         current_session_id = self.normalize_session_id(codex_session_id)
@@ -119,20 +177,6 @@ class SessionManager:
 
         self._worktree_session = self._normalize_worktree_session(worktree_session)
         session_ref = self._build_session_ref()
-        session_payload = ConversationSession(
-            session_id=codex_session_id,
-            user_id=None,
-            entries=self._session_entries,
-            created_at=created_value,
-            updated_at=created_value,
-            status=status,
-            metadata={
-                "round_count": 0,
-                "codex_token_usage_total": {},
-                "session_ref": session_ref,
-                "active_worktree_session": self._worktree_session,
-            },
-        )
         self._conversation_payload = {
             "created_at": created_value,
             "repo_path": repo_path,
@@ -144,7 +188,14 @@ class SessionManager:
             "session_ref": session_ref,
             "worktree_session": self._worktree_session,
             "system_state": self._build_system_state(codex_session_id=codex_session_id),
-            "session": session_payload.model_dump(mode="json", exclude_none=True),
+            "session": self._build_session_payload(
+                session_type="main_user",
+                entries=self._main_user_entries,
+                created_at=created_value,
+                status=status,
+                codex_session_id=codex_session_id,
+                codex_token_usage_total={},
+            ),
             "codex_token_usage_total": {},
             "rounds": self._rounds,
         }
@@ -243,7 +294,7 @@ class SessionManager:
             "worktree_session": self._normalize_worktree_session(round_record.get("worktree_session")),
         }
 
-        self._session_entries.append({
+        self._main_user_entries.append({
             "role": "user",
             "content": user_input.strip(),
             "timestamp": turn_timestamp,
@@ -252,7 +303,7 @@ class SessionManager:
                 "phase": "user_input",
             },
         })
-        self._session_entries.append({
+        self._main_subagent_entries.append({
             "role": "main_agent",
             "content": user_input.strip(),
             "timestamp": turn_timestamp,
@@ -262,25 +313,7 @@ class SessionManager:
             },
         })
 
-        nested_dialogues: list[dict[str, Any]] = []
-        if isinstance(messages, list):
-            for message in messages:
-                if not isinstance(message, dict):
-                    continue
-                role = message.get("role")
-                content = message.get("content")
-                if not isinstance(role, str) or not isinstance(content, str):
-                    continue
-                nested_dialogues.append({
-                    "role": role,
-                    "content": content,
-                    "timestamp": message.get("timestamp"),
-                    "system_state": {
-                        "source": "round_messages",
-                    },
-                })
-
-        self._session_entries.append({
+        self._main_subagent_entries.append({
             "role": "subagent",
             "content": subagent_output,
             "timestamp": turn_timestamp,
@@ -289,9 +322,8 @@ class SessionManager:
                 "phase": "subagent_message",
                 "stderr_tail": round_record.get("codex_stderr_tail"),
             },
-            "nested_dialogues": nested_dialogues,
         })
-        self._session_entries.append({
+        self._main_user_entries.append({
             "role": "main_agent",
             "content": final_response,
             "timestamp": turn_timestamp,
@@ -304,16 +336,7 @@ class SessionManager:
         })
 
     def _round_count_from_entries(self) -> int:
-        return len(
-            [
-                entry
-                for entry in self._session_entries
-                if isinstance(entry, dict)
-                and entry.get("role") == "subagent"
-                and isinstance(entry.get("system_state"), dict)
-                and entry["system_state"].get("phase") == "subagent_message"
-            ]
-        )
+        return len(self._rounds)
 
     def get_codex_token_usage_total(self) -> dict[str, int]:
         total: dict[str, int] = {
@@ -322,7 +345,7 @@ class SessionManager:
             "total_tokens": 0,
         }
         seen = False
-        for entry in self._session_entries:
+        for entry in self._main_subagent_entries:
             if not isinstance(entry, dict) or entry.get("role") != "subagent":
                 continue
             system_state = entry.get("system_state")
@@ -345,24 +368,17 @@ class SessionManager:
         if not isinstance(created_at, str) or not created_at.strip():
             created_at = self._now_iso()
             self._conversation_payload["created_at"] = created_at
-        session_payload = ConversationSession(
-            session_id=codex_session_id,
-            user_id=None,
-            entries=self._session_entries,
-            created_at=created_at,
-            updated_at=self._now_iso(),
-            status=status,
-            metadata={
-                "round_count": self._round_count_from_entries(),
-                "codex_token_usage_total": codex_token_usage_total,
-                "session_ref": self._build_session_ref(),
-                "active_worktree_session": self._worktree_session,
-            },
-        )
         self._conversation_payload["session_ref"] = self._build_session_ref()
         self._conversation_payload["worktree_session"] = self._worktree_session
         self._conversation_payload["system_state"] = self._build_system_state(codex_session_id=codex_session_id)
-        self._conversation_payload["session"] = session_payload.model_dump(mode="json", exclude_none=True)
+        self._conversation_payload["session"] = self._build_session_payload(
+            session_type="main_user",
+            entries=self._main_user_entries,
+            created_at=created_at,
+            status=status,
+            codex_session_id=codex_session_id,
+            codex_token_usage_total=codex_token_usage_total,
+        )
 
     def record_round(
         self,
@@ -377,7 +393,8 @@ class SessionManager:
         self._conversation_payload["goal"] = goal
         self._conversation_payload["status"] = status
         self._conversation_payload["codex_session_id"] = codex_session_id
-        self._worktree_session = self._normalize_worktree_session(round_record.get("worktree_session"))
+        if "worktree_session" in round_record:
+            self._worktree_session = self._normalize_worktree_session(round_record.get("worktree_session"))
         self._rounds.append(self._normalize_round_record(round_record))
         self._conversation_payload["rounds"] = self._rounds
         self._append_round_entries(round_record)
@@ -400,15 +417,16 @@ class SessionManager:
         normalized_active = self.normalize_session_id(active_session_id)
         if normalized_active:
             return normalized_active
-        for entry in reversed(self._session_entries):
-            if not isinstance(entry, dict):
-                continue
-            system_state = entry.get("system_state")
-            if not isinstance(system_state, dict):
-                continue
-            session_id = self.normalize_session_id(system_state.get("session_id"))
-            if session_id:
-                return session_id
+        for entries in (reversed(self._main_subagent_entries), reversed(self._main_user_entries)):
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                system_state = entry.get("system_state")
+                if not isinstance(system_state, dict):
+                    continue
+                session_id = self.normalize_session_id(system_state.get("session_id"))
+                if session_id:
+                    return session_id
         return None
 
     def sync_conversation_log_path(
@@ -469,7 +487,38 @@ class SessionManager:
     def flush(self) -> None:
         if self._conversation_log_path is None or not isinstance(self._conversation_payload, dict):
             return
-        self._write_conversation_log(self._conversation_log_path, self.get_conversation_payload())
+        payload = self.get_conversation_payload()
+        self._write_conversation_log(self._conversation_log_path, payload)
+
+        created_at = payload.get("created_at")
+        status = payload.get("status")
+        codex_session_id = self.normalize_session_id(payload.get("codex_session_id"))
+        if not isinstance(created_at, str) or not isinstance(status, str):
+            return
+
+        codex_token_usage_total = payload.get("codex_token_usage_total")
+        if not isinstance(codex_token_usage_total, dict):
+            codex_token_usage_total = {}
+
+        user_path, subagent_path = resolve_session_split_paths(self._conversation_log_path)
+        subagent_payload = self._build_session_payload(
+            session_type="main_subagent",
+            entries=self._main_subagent_entries,
+            created_at=created_at,
+            status=status,
+            codex_session_id=codex_session_id,
+            codex_token_usage_total=codex_token_usage_total,
+        )
+        user_payload = self._build_session_payload(
+            session_type="main_user",
+            entries=self._main_user_entries,
+            created_at=created_at,
+            status=status,
+            codex_session_id=codex_session_id,
+            codex_token_usage_total=codex_token_usage_total,
+        )
+        self._write_conversation_log(subagent_path, subagent_payload)
+        self._write_conversation_log(user_path, user_payload)
 
     @property
     def session_id(self) -> str:

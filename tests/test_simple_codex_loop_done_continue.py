@@ -99,7 +99,11 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
     monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
-    monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
+    monkeypatch.setattr(
+        module,
+        "write_conversation_log",
+        lambda path, payload: saved_payload.update(payload) if Path(path).name == "conversation.json" else None,
+    )
 
     monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "4"])
 
@@ -120,9 +124,12 @@ def test_main_continues_after_done_until_user_exits(monkeypatch, tmp_path: Path)
     assert saved_payload["sla_session_id"]
     assert saved_payload["session"]["session_id"] == "sess_123"
     assert saved_payload["session"]["status"] == "done"
-    assert saved_payload["session"]["entries"][0]["content"] == "initial task"
-    assert saved_payload["session"]["entries"][2]["content"] == "ok"
-    assert saved_payload["session"]["entries"][2]["nested_dialogues"][0]["role"] == "user"
+    entries = saved_payload["session"]["entries"]
+    assert [entry["role"] for entry in entries] == ["user", "main_agent", "user", "main_agent"]
+    assert entries[0]["content"] == "initial task"
+    assert entries[2]["content"] == "follow-up task"
+    assert all(entry["content"] != "ok" for entry in entries if entry["role"] == "main_agent")
+    assert all("nested_dialogues" not in entry for entry in entries)
     assert saved_payload["session"]["metadata"]["round_count"] == 2
 
 
@@ -176,7 +183,11 @@ def test_main_ctrl_c_stops_current_loop_and_returns_to_task_prompt(monkeypatch, 
     monkeypatch.setattr(module, "run_codex_exec", _fake_run_codex_exec)
     monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
-    monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
+    monkeypatch.setattr(
+        module,
+        "write_conversation_log",
+        lambda path, payload: saved_payload.update(payload) if Path(path).name == "conversation.json" else None,
+    )
 
     monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
 
@@ -499,7 +510,11 @@ def test_main_persists_active_worktree_session_in_conversation_payload(monkeypat
     )
     monkeypatch.setattr(module.main_agent_loop, "judge_next_step", lambda **_kwargs: next(decisions))
     monkeypatch.setattr(module, "resolve_conversation_log_path", lambda **_kwargs: tmp_path / "conversation.json")
-    monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
+    monkeypatch.setattr(
+        module,
+        "write_conversation_log",
+        lambda path, payload: saved_payload.update(payload) if Path(path).name == "conversation.json" else None,
+    )
 
     monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
     exit_code = module.main()
@@ -746,7 +761,11 @@ def test_conversation_log_path_always_uses_sla_session_id(monkeypatch, tmp_path:
         return tmp_path / "conversation.json"
 
     monkeypatch.setattr(module, "resolve_conversation_log_path", _fake_resolve_conversation_log_path)
-    monkeypatch.setattr(module, "write_conversation_log", lambda _path, payload: saved_payload.update(payload))
+    monkeypatch.setattr(
+        module,
+        "write_conversation_log",
+        lambda path, payload: saved_payload.update(payload) if Path(path).name == "conversation.json" else None,
+    )
     monkeypatch.setattr(sys, "argv", ["simple_codex_loop.py", "run", "--config", "dummy", "--max-rounds", "2"])
 
     exit_code = module.main()

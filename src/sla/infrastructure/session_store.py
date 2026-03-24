@@ -12,6 +12,26 @@ from sla.domain.session_ref import SessionRef
 LOGGER = logging.getLogger(__name__)
 
 
+def build_session_key(sla_session_id: str, session_type: str) -> str:
+    if not sla_session_id or not sla_session_id.strip():
+        raise ValueError("sla_session_id is required for session key generation")
+    if not session_type or not session_type.strip():
+        raise ValueError("session_type is required for session key generation")
+    return f"{sla_session_id.strip()}:{session_type.strip()}"
+
+
+def resolve_session_split_paths(conversation_log_path: Path | str) -> tuple[Path, Path]:
+    if isinstance(conversation_log_path, str) and not conversation_log_path.strip():
+        raise ValueError("conversation_log_path is required")
+    base = Path(conversation_log_path)
+    resolved_base = base.resolve()
+    stem = resolved_base.stem
+    parent = resolved_base.parent
+    user_path = parent / f"{stem}-main_user.json"
+    subagent_path = parent / f"{stem}-main_subagent.json"
+    return user_path.resolve(), subagent_path.resolve()
+
+
 def resolve_conversation_log_path(
     path_text: str,
     rounds: list[dict[str, Any]],
@@ -164,6 +184,8 @@ def write_conversation_log(path: Path, payload: dict[str, Any]) -> None:
 
 
 __all__ = [
+    "build_session_key",
+    "resolve_session_split_paths",
     "resolve_conversation_log_path",
     "read_latest_session_ref_from_conversation_log",
     "read_latest_session_id_from_conversation_log",
