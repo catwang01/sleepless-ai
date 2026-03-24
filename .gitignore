@@ -41,3 +41,6 @@ config.local.json5
 # Logs
 *.log
 .sla
+
+# Local git worktrees
+.worktrees/
