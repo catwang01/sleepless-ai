@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict
+
 from sla.domain.agent_loop import AgentLoop
 from sla.domain.entities.session import Session, SessionStatus, WorktreeInfo
 from sla.domain.main_agent_loop import AgentLoopRunner, AgentLoopRunnerCallbacks, MainAgentLoop
@@ -19,6 +21,23 @@ from sla.services.notification_service import validate_desktop_notification_back
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+class DefaultAgentLoopRuntimeContext(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    queues: InMemoryAgentRenderQueue
+    runtime: RuntimeConfig
+    session_repository: Any
+    client: Any
+    system_prompt: str
+    agents_system_prompt: str | None
+    next_message_seed: str | None
+
+
+class DefaultAgentLoopState(BaseModel):
+    active_session_id: str | None = None
+    initial_worktree_session: dict[str, Any] | None = None
 
 
 def _load_dot_sla_agents_prompt(*, repo_path: Path) -> str | None:
@@ -98,34 +117,25 @@ class DefaultAgentLoop(AgentLoop):
         self.clear_prompt_statusline = clear_prompt_statusline
         self.task_cancelled_history_entry = task_cancelled_history_entry
 
-    def run(self, args: argparse.Namespace) -> int:
+    def _handle_errors(self, *, queues: InMemoryAgentRenderQueue, message: str) -> int:
+        queues.emit_event("plain_text", {"text": message})
+        return 2
+
+    def _prepare_prompt(
+        self,
+        *,
+        args: argparse.Namespace,
+    ) -> tuple[DefaultAgentLoopRuntimeContext | None, DefaultAgentLoopState | None, int | None]:
         queues = InMemoryAgentRenderQueue()
-        runtime: RuntimeConfig | None = None
-        active_session_id: str | None = None
-        initial_worktree_session: dict[str, Any] | None = None
-
-        def _build_resume_hints(*, config_path: str, session_id: str | None, conversation_log_path: Path) -> list[str]:
-            quoted_config = shlex.quote(config_path)
-            quoted_log_path = shlex.quote(str(conversation_log_path))
-            lines = ["Resume commands:"]
-            if session_id:
-                quoted_session_id = shlex.quote(session_id)
-                lines.append(f"  sla resume --config {quoted_config} {quoted_session_id}")
-            else:
-                lines.append("  session id unavailable in this run (cannot resume by session id)")
-            lines.append(f"  sla resume --config {quoted_config} {quoted_log_path}")
-            return lines
-
-        def _request_input(kind: str) -> str | None:
-            if kind == "next_task_after_done":
-                return self.prompt_next_task_after_done()
-            return self.prompt_task()
-
-        config = self.load_supervisor_config(Path(args.config) if args.config else None)
         runtime = RuntimeConfig.from_config_and_args(
-            config=config,
+            config=self.load_supervisor_config(Path(args.config) if args.config else None),
             args=args,
         )
+        state = DefaultAgentLoopState(
+            active_session_id=SessionManager.normalize_session_id(self.resolve_resume_session_id(runtime.resume)),
+            initial_worktree_session=normalize_worktree_session(self.resolve_resume_worktree_session(runtime.resume)),
+        )
+
         if runtime.notifications_enabled:
             queues.emit_event("plain_text", {"text": f"[Notification] initializing on platform: {sys.platform}"})
             LOGGER.info("Initializing notification backend (platform=%s)", sys.platform)
@@ -141,7 +151,7 @@ class DefaultAgentLoop(AgentLoop):
         queues.subscribe(
             TuiEventObserver(
                 runtime_provider=lambda: runtime,
-                active_session_id_provider=lambda: active_session_id,
+                active_session_id_provider=lambda: state.active_session_id,
                 set_prompt_statusline=self.set_prompt_statusline,
                 clear_prompt_statusline=self.clear_prompt_statusline,
             )
@@ -149,58 +159,72 @@ class DefaultAgentLoop(AgentLoop):
         session_repository = self.session_repository_factory(runtime.repo_path / ".sla" / "sessions")
 
         if not runtime.api_key:
-            queues.emit_event("plain_text", {"text": "Missing API key. Provide manager.api_key in config, or --api-key."})
-            return 2
+            return None, None, self._handle_errors(
+                queues=queues,
+                message="Missing API key. Provide manager.api_key in config, or --api-key.",
+            )
 
-        client = self.openai_client_factory(api_key=runtime.api_key, base_url=runtime.base_url)
         next_message_seed = runtime.task.strip() if runtime.task else None
         if runtime.task is not None and not next_message_seed:
-            queues.emit_event("plain_text", {"text": "Empty message."})
-            return 2
+            return None, None, self._handle_errors(queues=queues, message="Empty message.")
 
-        active_session_id = SessionManager.normalize_session_id(self.resolve_resume_session_id(runtime.resume))
-        initial_worktree_session = normalize_worktree_session(self.resolve_resume_worktree_session(runtime.resume))
-        if initial_worktree_session is None and active_session_id:
-            persisted = session_repository.load(active_session_id)
+        if state.initial_worktree_session is None and state.active_session_id:
+            persisted = session_repository.load(state.active_session_id)
             if persisted is not None and persisted.status is SessionStatus.ACTIVE and persisted.worktree is not None:
-                initial_worktree_session = {
+                state.initial_worktree_session = {
                     "path": persisted.worktree.path,
                     "branch": persisted.worktree.branch,
-                    "session_id": active_session_id,
+                    "session_id": state.active_session_id,
                 }
 
-        if runtime.resume and not active_session_id:
-            queues.emit_event(
-                "plain_text",
-                {
-                    "text": "Invalid --resume value. Provide a non-empty session id, or a conversation log with session.id ."
-                },
+        if runtime.resume and not state.active_session_id:
+            return None, None, self._handle_errors(
+                queues=queues,
+                message="Invalid --resume value. Provide a non-empty session id, or a conversation log with session.id .",
             )
-            return 2
 
-        if active_session_id:
-            queues.emit_event("plain_text", {"text": f"Resume session: {active_session_id}"})
+        if state.active_session_id:
+            queues.emit_event("plain_text", {"text": f"Resume session: {state.active_session_id}"})
 
-        system_prompt = build_main_agent_system_prompt(
-            base_prompt=self.main_agent_system_prompt,
-            repo_path=runtime.repo_path,
+        context = DefaultAgentLoopRuntimeContext(
+            queues=queues,
+            runtime=runtime,
+            session_repository=session_repository,
+            client=self.openai_client_factory(api_key=runtime.api_key, base_url=runtime.base_url),
+            system_prompt=build_main_agent_system_prompt(
+                base_prompt=self.main_agent_system_prompt,
+                repo_path=runtime.repo_path,
+            ),
+            agents_system_prompt=load_agents_system_prompt(repo_path=runtime.repo_path),
+            next_message_seed=next_message_seed,
         )
-        agents_system_prompt = load_agents_system_prompt(repo_path=runtime.repo_path)
+        return context, state, None
+
+    def _call_llm(
+        self,
+        *,
+        context: DefaultAgentLoopRuntimeContext,
+        state: DefaultAgentLoopState,
+    ) -> dict[str, Any]:
+        def request_input(kind: str) -> str | None:
+            if kind == "next_task_after_done":
+                return self.prompt_next_task_after_done()
+            return self.prompt_task()
 
         main_agent_loop = MainAgentLoop(
-            client=client,
-            manager_model=runtime.manager_model,
-            system_prompt=system_prompt,
-            agents_system_prompt=agents_system_prompt,
-            judge_model=runtime.judge_model,
+            client=context.client,
+            manager_model=context.runtime.manager_model,
+            system_prompt=context.system_prompt,
+            agents_system_prompt=context.agents_system_prompt,
+            judge_model=context.runtime.judge_model,
             judge_next_step=self.judge_next_step,
-            runtime_config=runtime,
+            runtime_config=context.runtime,
         )
         runner = AgentLoopRunner(
             main_agent_loop=main_agent_loop,
-            queues=queues,
+            queues=context.queues,
             port=AgentLoopRunnerCallbacks(
-                request_input=_request_input,
+                request_input=request_input,
                 run_codex_exec=self.run_codex_exec,
                 merge_codex_worktree=self.merge_codex_worktree,
                 freeze_activity_summary=self.freeze_activity_summary,
@@ -214,22 +238,28 @@ class DefaultAgentLoop(AgentLoop):
                 task_cancelled_history_entry=self.task_cancelled_history_entry,
             ),
         )
-
-        result = runner.run(
-            initial_message_seed=next_message_seed,
-            active_session_id=active_session_id,
-            initial_worktree_session=initial_worktree_session,
+        return runner.run(
+            initial_message_seed=context.next_message_seed,
+            active_session_id=state.active_session_id,
+            initial_worktree_session=state.initial_worktree_session,
         )
 
-        latest_session_id = SessionManager.normalize_session_id(result.get("latest_session_id")) or active_session_id
+    def _process_response(
+        self,
+        *,
+        context: DefaultAgentLoopRuntimeContext,
+        state: DefaultAgentLoopState,
+        result: dict[str, Any],
+    ) -> int:
+        latest_session_id = SessionManager.normalize_session_id(result.get("latest_session_id")) or state.active_session_id
         final_worktree_session = normalize_worktree_session(result.get("worktree_session"))
         if latest_session_id:
-            persisted_existing = session_repository.load(latest_session_id)
+            persisted_existing = context.session_repository.load(latest_session_id)
             created_at = persisted_existing.created_at if persisted_existing is not None else None
             metadata: dict[str, Any] = {}
             if persisted_existing is not None:
                 metadata.update(persisted_existing.metadata)
-            metadata["repo_path"] = str(runtime.repo_path)
+            metadata["repo_path"] = str(context.runtime.repo_path)
             session_payload: dict[str, Any] = {
                 "session_id": latest_session_id,
                 "worktree": (
@@ -245,22 +275,34 @@ class DefaultAgentLoop(AgentLoop):
             }
             if created_at is not None:
                 session_payload["created_at"] = created_at
-            session_repository.save(Session.model_validate(session_payload))
+            context.session_repository.save(Session.model_validate(session_payload))
 
         conversation_log_path = Path(result["conversation_log_path"]).resolve()
-        for line in _build_resume_hints(
-            config_path=runtime.config_path,
-            session_id=result.get("latest_session_id"),
-            conversation_log_path=conversation_log_path,
-        ):
-            print(line)
+        quoted_config = shlex.quote(context.runtime.config_path)
+        quoted_log_path = shlex.quote(str(conversation_log_path))
+        print("Resume commands:")
+        if result.get("latest_session_id"):
+            print(f"  sla resume --config {quoted_config} {shlex.quote(result['latest_session_id'])}")
+        else:
+            print("  session id unavailable in this run (cannot resume by session id)")
+        print(f"  sla resume --config {quoted_config} {quoted_log_path}")
 
-        if runtime.serve_ui:
+        if context.runtime.serve_ui:
             self.serve_conversation_ui(
                 path=conversation_log_path,
-                host=runtime.ui_host,
-                port=runtime.ui_port,
-                ui_dist_dir=runtime.ui_dist_dir,
+                host=context.runtime.ui_host,
+                port=context.runtime.ui_port,
+                ui_dist_dir=context.runtime.ui_dist_dir,
             )
 
         return int(result["exit_code"])
+
+    def run(self, args: argparse.Namespace) -> int:
+        context, state, error_code = self._prepare_prompt(args=args)
+        if error_code is not None:
+            return error_code
+        assert context is not None
+        assert state is not None
+
+        result = self._call_llm(context=context, state=state)
+        return self._process_response(context=context, state=state, result=result)

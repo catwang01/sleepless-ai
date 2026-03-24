@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
+from pydantic import BaseModel, ConfigDict
+
 from sla.domain.agent_render_queue import AgentRenderQueue, RenderToAgentEvent, RenderToAgentEventType
 from sla.infrastructure.session_manager import SessionManager
 from sla.models.runtime_config import RuntimeConfig
@@ -404,6 +406,43 @@ def _extract_total_tokens(usage: Any) -> int:
     return 0
 
 
+class AgentLoopRuntimeContext(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    repo_path: Path
+    codex_bin: str
+    codex_model: str | None
+    skip_git_repo_check: bool
+    full_auto: bool
+    use_git_worktree: bool
+    proxy_env: dict[str, str]
+    clear_proxy_env: bool
+    codex_timeout_seconds: int
+    max_rounds: int
+    conversation_log_arg: str
+    commit_message_model: str | None
+    commit_message_api_key: str | None
+    commit_message_base_url: str | None
+    sla_session_id: str
+    created_at: str
+    conversation_log_path: Path
+    conversation_session: SessionManager
+    active_session_id: str | None
+    worktree_session: dict[str, Any] | None
+
+
+class AgentLoopState(BaseModel):
+    goal: str = ""
+    current_message: str = ""
+    final_status: str = "no_task"
+    exit_code: int = 1
+    session_round_count: int = 0
+    statusline_total_tokens: int = 0
+    repeated_message_count: int = 0
+    previous_message: str = ""
+    had_user_response: bool = False
+
+
 class AgentLoopRunner:
     def __init__(
         self,
@@ -520,6 +559,390 @@ class AgentLoopRunner:
         self._push_render_input(raw)
         return self.queues.pop_render_to_agent()
 
+    def _load_context(
+        self,
+        *,
+        active_session_id: str | None,
+        initial_worktree_session: dict[str, Any] | None,
+    ) -> tuple[AgentLoopRuntimeContext, AgentLoopState]:
+        runtime = self.main_agent_loop.runtime_config
+        if runtime is None:
+            raise ValueError("MainAgentLoop.runtime_config is required for AgentLoopRunner")
+        repo_path = Path(runtime.repo_path)
+        conversation_log_path = Path(runtime.conversation_log).resolve()
+        conversation_session = SessionManager(
+            max_messages=1,
+            auto_flush=True,
+            write_conversation_log=self.write_conversation_log,
+        )
+        context = AgentLoopRuntimeContext(
+            repo_path=repo_path,
+            codex_bin=runtime.codex_bin,
+            codex_model=runtime.codex_model,
+            skip_git_repo_check=runtime.skip_git_repo_check,
+            full_auto=runtime.full_auto,
+            use_git_worktree=runtime.use_git_worktree,
+            proxy_env=runtime.proxy_env,
+            clear_proxy_env=runtime.clear_proxy_env,
+            codex_timeout_seconds=runtime.codex_timeout_seconds,
+            max_rounds=runtime.max_rounds,
+            conversation_log_arg=runtime.conversation_log,
+            commit_message_model=runtime.commit_message_model,
+            commit_message_api_key=runtime.api_key,
+            commit_message_base_url=runtime.base_url,
+            sla_session_id=str(uuid4()),
+            created_at=datetime.now(timezone.utc).isoformat(),
+            conversation_log_path=conversation_log_path,
+            conversation_session=conversation_session,
+            active_session_id=active_session_id,
+            worktree_session=initial_worktree_session,
+        )
+        state = AgentLoopState()
+
+        conversation_session.start_conversation(
+            repo_path=str(repo_path),
+            goal=state.goal,
+            status="running",
+            codex_session_id=context.active_session_id,
+            sla_session_id=context.sla_session_id,
+            max_rounds=context.max_rounds,
+            created_at=context.created_at,
+            worktree_session=context.worktree_session,
+        )
+        context.conversation_log_path = conversation_session.sync_conversation_log_path(
+            path_text=context.conversation_log_arg,
+            resolve_conversation_log_path=self.resolve_conversation_log_path,
+            session_id=context.sla_session_id,
+        )
+        conversation_session.flush()
+        self.emit_event(
+            "statusline_update",
+            {
+                "worktree_session": context.worktree_session,
+                "total_tokens": state.statusline_total_tokens,
+            },
+        )
+        return context, state
+
+    def _build_system_prompt(self, *, user_message: str, goal: str) -> tuple[str, str]:
+        return self._resolve_plan_message(user_message=user_message, goal=goal)
+
+    def _merge_worktree_and_emit(self, *, context: AgentLoopRuntimeContext, state: AgentLoopState, trigger: str) -> None:
+        merge_result = self.merge_codex_worktree(
+            base_repo_path=context.repo_path,
+            worktree_session=context.worktree_session,
+        )
+        if merge_result.get("merged"):
+            self.emit_event(
+                "worktree_merged",
+                {"trigger": trigger, "merged_branch": merge_result.get("merged_branch")},
+            )
+            context.worktree_session = None
+            context.conversation_session.set_worktree_session(None)
+            self.emit_event(
+                "statusline_update",
+                {
+                    "worktree_session": context.worktree_session,
+                    "total_tokens": state.statusline_total_tokens,
+                },
+            )
+            return
+        if merge_result.get("skipped"):
+            self.emit_event(
+                "worktree_merge_skipped",
+                {"trigger": trigger, "reason": merge_result.get("reason")},
+            )
+            return
+        self.emit_event(
+            "worktree_merge_failed",
+            {"trigger": trigger, "detail": json.dumps(merge_result, ensure_ascii=False)},
+        )
+
+    def _handle_user_message(
+        self,
+        *,
+        incoming: RenderToAgentEvent,
+        context: AgentLoopRuntimeContext,
+        state: AgentLoopState,
+    ) -> tuple[str, str | None, dict[str, Any] | None]:
+        if incoming.type is RenderToAgentEventType.EXIT:
+            if not context.conversation_session.has_rounds() and not state.had_user_response:
+                self.emit_event("plain_text", {"text": "No message provided."})
+                return "return", None, {
+                    "exit_code": 2,
+                    "conversation_log_path": str(context.conversation_log_path),
+                    "latest_session_id": context.active_session_id,
+                }
+            state.final_status = "stopped_by_user"
+            state.exit_code = 0
+            return "stop", None, None
+        if incoming.type is RenderToAgentEventType.MERGE:
+            self._merge_worktree_and_emit(context=context, state=state, trigger="/merge")
+            return "continue", None, None
+
+        user_message = incoming.data.get("text") if isinstance(incoming.data.get("text"), str) else ""
+        state.goal = user_message
+        route_value, state.current_message = self._build_system_prompt(user_message=user_message, goal=state.goal)
+        state.session_round_count = 0
+        state.final_status = "max_rounds_reached"
+        state.exit_code = 1
+        state.repeated_message_count = 1
+        state.previous_message = state.current_message
+        if self._emit_routed_message(route_value=route_value, message=state.current_message):
+            state.had_user_response = True
+            return "continue", None, None
+        return "task", state.current_message, None
+
+    def _execute_tool_calls(
+        self,
+        *,
+        context: AgentLoopRuntimeContext,
+        state: AgentLoopState,
+        round_number: int,
+    ) -> dict[str, Any]:
+        codex_result = self.run_codex_exec(
+            task=state.current_message,
+            repo_path=context.repo_path,
+            codex_bin=context.codex_bin,
+            codex_model=context.codex_model,
+            skip_git_repo_check=context.skip_git_repo_check,
+            full_auto=context.full_auto,
+            proxy_env=context.proxy_env,
+            clear_proxy_env=context.clear_proxy_env,
+            use_git_worktree=context.use_git_worktree,
+            timeout_seconds=context.codex_timeout_seconds,
+            commit_message_api_key=context.commit_message_api_key,
+            commit_message_base_url=context.commit_message_base_url,
+            commit_message_model=context.commit_message_model,
+            resume_session_id=context.active_session_id,
+            worktree_session=context.worktree_session,
+        )
+
+        if isinstance(codex_result.get("worktree_session"), dict):
+            context.worktree_session = codex_result["worktree_session"]
+            context.conversation_session.set_worktree_session(context.worktree_session)
+        round_session_id = SessionManager.normalize_session_id(codex_result.get("session_id")) or context.active_session_id
+        if round_session_id:
+            context.active_session_id = round_session_id
+
+        state.statusline_total_tokens += _extract_total_tokens(codex_result.get("token_usage"))
+        self.emit_event(
+            "statusline_update",
+            {
+                "worktree_session": context.worktree_session,
+                "total_tokens": state.statusline_total_tokens,
+            },
+        )
+
+        decision = self._stream_response(
+            round_number=round_number,
+            codex_result=codex_result,
+            message=state.current_message,
+        )
+        activity_summary = codex_result.get("activity_summary") or self.freeze_activity_summary(self.new_activity_summary())
+        judge_user_prompt = self.main_agent_loop.extract_user_prompt(decision)
+        return {
+            "codex_result": codex_result,
+            "decision": decision,
+            "round_session_id": round_session_id,
+            "activity_summary": activity_summary,
+            "judge_user_prompt": judge_user_prompt,
+        }
+
+    def _stream_response(self, *, round_number: int, codex_result: dict[str, Any], message: str) -> dict[str, Any]:
+        self._emit_codex_result_events(round_number=round_number, codex_result=codex_result)
+        self.main_agent_loop.record_codex_exchange(codex_task=message, codex_result=codex_result)
+        activity_summary = codex_result.get("activity_summary") or self.freeze_activity_summary(self.new_activity_summary())
+        self.emit_event(
+            "round_codex_actions",
+            {"round": round_number, "summary": self.format_activity_summary(activity_summary)},
+        )
+        self.emit_event(
+            "round_codex_tokens",
+            {"round": round_number, "summary": self.format_token_usage(codex_result.get("token_usage"))},
+        )
+        decision = self.main_agent_loop.evaluate_next_step(
+            goal=self.main_agent_loop.goal,
+            last_task=message,
+            codex_result=codex_result,
+        )
+        self.emit_event(
+            "round_judge",
+            {"round": round_number, "decision": json.dumps(decision, ensure_ascii=False)},
+        )
+        return decision
+
+    def _save_context(self, *, context: AgentLoopRuntimeContext, state: AgentLoopState) -> dict[str, Any]:
+        latest_session_id = context.conversation_session.resolve_latest_session_id(context.active_session_id)
+        context.conversation_session.update_conversation(
+            goal=state.goal,
+            status=state.final_status,
+            codex_session_id=latest_session_id,
+        )
+        resolved_final_path = self._sync_log_path(
+            conversation_session=context.conversation_session,
+            conversation_log_arg=context.conversation_log_arg,
+            sla_session_id=context.sla_session_id,
+            conversation_log_path=context.conversation_log_path,
+            flush_on_change=False,
+        )
+        if resolved_final_path != context.conversation_log_path:
+            context.conversation_log_path = resolved_final_path
+        context.conversation_session.flush()
+        self.emit_event("conversation_log_written", {"path": str(context.conversation_log_path)})
+        self.emit_event("conversation_json_endpoint", {})
+        return {
+            "exit_code": state.exit_code,
+            "conversation_log_path": str(context.conversation_log_path),
+            "latest_session_id": latest_session_id,
+            "worktree_session": context.worktree_session,
+        }
+
+    def _record_round_and_sync(
+        self,
+        *,
+        context: AgentLoopRuntimeContext,
+        state: AgentLoopState,
+        round_number: int,
+        codex_result: dict[str, Any],
+        decision: dict[str, Any],
+        round_session_id: str | None,
+        activity_summary: Any,
+        judge_user_prompt: str,
+    ) -> None:
+        round_record = {
+            "round": round_number,
+            "message": state.current_message,
+            "task": state.current_message,
+            "codex_returncode": codex_result["returncode"],
+            "session_id": round_session_id,
+            "session_id_missing": round_session_id is None,
+            "codex_token_usage": codex_result.get("token_usage"),
+            "codex_activity_summary": activity_summary,
+            "codex_final_message": codex_result["final_message"],
+            "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
+            "judge_decision": decision,
+            "judge_user_prompt": judge_user_prompt,
+            "worktree_session": context.worktree_session,
+            "messages": self.build_round_messages(state.current_message, codex_result, decision),
+        }
+        running_session_id = context.conversation_session.resolve_latest_session_id(context.active_session_id)
+        if round_session_id and not running_session_id:
+            running_session_id = round_session_id
+        context.conversation_session.record_round(
+            round_record,
+            goal=state.goal,
+            status="running",
+            codex_session_id=running_session_id,
+        )
+        resolved_running_path = self._sync_log_path(
+            conversation_session=context.conversation_session,
+            conversation_log_arg=context.conversation_log_arg,
+            sla_session_id=context.sla_session_id,
+            conversation_log_path=context.conversation_log_path,
+            flush_on_change=True,
+        )
+        if resolved_running_path != context.conversation_log_path:
+            context.conversation_log_path = resolved_running_path
+
+    def _handle_done_followup(self, *, context: AgentLoopRuntimeContext, state: AgentLoopState, judge_user_prompt: str) -> bool:
+        if judge_user_prompt:
+            self._record_judge_user_prompt_for_user(judge_user_prompt)
+            self.emit_event("judge_user_prompt", {"prompt": judge_user_prompt})
+        while True:
+            follow_up = self._request_render_message("next_task_after_done")
+            if follow_up.type is RenderToAgentEventType.EXIT:
+                state.final_status = "done"
+                state.exit_code = 0
+                return True
+            if follow_up.type is RenderToAgentEventType.MERGE:
+                self._merge_worktree_and_emit(context=context, state=state, trigger="/merge")
+                continue
+            state.session_round_count = 0
+            next_goal = follow_up.data.get("text") if isinstance(follow_up.data.get("text"), str) else ""
+            state.goal = next_goal
+            route_value, state.current_message = self._build_system_prompt(user_message=next_goal, goal=state.goal)
+            if self._emit_routed_message(route_value=route_value, message=state.current_message):
+                state.had_user_response = True
+                continue
+            return False
+
+    def _advance_next_message(self, *, state: AgentLoopState, decision: dict[str, Any]) -> tuple[bool, bool]:
+        next_message = self._extract_next_message(decision)
+        if not next_message:
+            self.emit_event("plain_text", {"text": "\nStop: judge did not provide next_message/next_task."})
+            state.final_status = "missing_next_task"
+            state.exit_code = 1
+            return False, True
+
+        route_value, state.current_message = self._build_system_prompt(user_message=next_message, goal=state.goal)
+        if state.current_message == state.previous_message:
+            state.repeated_message_count += 1
+        else:
+            state.repeated_message_count = 1
+        state.previous_message = state.current_message
+        if state.repeated_message_count >= 3:
+            self.emit_event("plain_text", {"text": "\nStop: detected repeated main-agent output loop."})
+            state.final_status = "detected_loop"
+            state.exit_code = 1
+            return False, True
+        if self._emit_routed_message(route_value=route_value, message=state.current_message):
+            state.had_user_response = True
+            return True, False
+        self.main_agent_loop.set_current_message(state.current_message)
+        return False, False
+
+    def _execute_task_rounds(self, *, context: AgentLoopRuntimeContext, state: AgentLoopState) -> tuple[bool, bool]:
+        return_to_task_prompt = False
+        try:
+            while True:
+                if state.session_round_count >= context.max_rounds:
+                    break
+                state.session_round_count += 1
+                round_number = state.session_round_count
+                self.emit_event("round_message", {"round": round_number, "message": state.current_message})
+
+                execution = self._execute_tool_calls(context=context, state=state, round_number=round_number)
+                codex_result = execution["codex_result"]
+                decision = execution["decision"]
+                self._record_round_and_sync(
+                    context=context,
+                    state=state,
+                    round_number=round_number,
+                    codex_result=codex_result,
+                    decision=decision,
+                    round_session_id=execution["round_session_id"],
+                    activity_summary=execution["activity_summary"],
+                    judge_user_prompt=execution["judge_user_prompt"],
+                )
+
+                if decision["done"]:
+                    should_stop = self._handle_done_followup(
+                        context=context,
+                        state=state,
+                        judge_user_prompt=execution["judge_user_prompt"],
+                    )
+                    if should_stop:
+                        return False, True
+                    continue
+
+                routed_to_user, should_break = self._advance_next_message(state=state, decision=decision)
+                if should_break:
+                    break
+                if routed_to_user:
+                    return_to_task_prompt = True
+                    break
+        except KeyboardInterrupt:
+            self.append_prompt_history("task", self.task_cancelled_history_entry)
+            self.emit_event("plain_text", {"text": "\nLoop interrupted by Ctrl+C. Returning to task prompt."})
+            state.session_round_count = 0
+            return True, False
+
+        if state.final_status == "max_rounds_reached":
+            self.emit_event("plain_text", {"text": "\nStop: reached max rounds."})
+        state.session_round_count = 0
+        return return_to_task_prompt, False
+
     def run(
         self,
         *,
@@ -527,316 +950,35 @@ class AgentLoopRunner:
         active_session_id: str | None,
         initial_worktree_session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        runtime = self.main_agent_loop.runtime_config
-        if runtime is None:
-            raise ValueError("MainAgentLoop.runtime_config is required for AgentLoopRunner")
-        repo_path = Path(runtime.repo_path)
-        codex_bin = runtime.codex_bin
-        codex_model = runtime.codex_model
-        skip_git_repo_check = runtime.skip_git_repo_check
-        full_auto = runtime.full_auto
-        use_git_worktree = runtime.use_git_worktree
-        proxy_env = runtime.proxy_env
-        clear_proxy_env = runtime.clear_proxy_env
-        codex_timeout_seconds = runtime.codex_timeout_seconds
-        max_rounds = runtime.max_rounds
-        conversation_log_arg = runtime.conversation_log
-        commit_message_model = runtime.commit_message_model
-        commit_message_api_key = runtime.api_key
-        commit_message_base_url = runtime.base_url
-
-        goal = ""
-        current_message = ""
-        final_status = "no_task"
-        exit_code = 1
-        worktree_session: dict[str, Any] | None = initial_worktree_session
-        session_round_count = 0
-        statusline_total_tokens = 0
-        repeated_message_count = 0
-        previous_message = ""
-
-        sla_session_id = str(uuid4())
-        created_at = datetime.now(timezone.utc).isoformat()
-
-        conversation_log_path = Path(conversation_log_arg).resolve()
-        conversation_session = SessionManager(
-            max_messages=1,
-            auto_flush=True,
-            write_conversation_log=self.write_conversation_log,
+        context, state = self._load_context(
+            active_session_id=active_session_id,
+            initial_worktree_session=initial_worktree_session,
         )
-        conversation_session.start_conversation(
-            repo_path=str(repo_path),
-            goal=goal,
-            status="running",
-            codex_session_id=active_session_id,
-            sla_session_id=sla_session_id,
-            max_rounds=max_rounds,
-            created_at=created_at,
-            worktree_session=worktree_session,
-        )
-        conversation_log_path = conversation_session.sync_conversation_log_path(
-            path_text=conversation_log_arg,
-            resolve_conversation_log_path=self.resolve_conversation_log_path,
-            session_id=sla_session_id,
-        )
-        conversation_session.flush()
-
-        self.emit_event(
-            "statusline_update",
-            {
-                "worktree_session": worktree_session,
-                "total_tokens": statusline_total_tokens,
-            },
-        )
-
-        def _refresh_statusline() -> None:
-            self.emit_event(
-                "statusline_update",
-                {
-                    "worktree_session": worktree_session,
-                    "total_tokens": statusline_total_tokens,
-                },
-            )
-
-        def _merge_if_requested(trigger: str) -> None:
-            nonlocal worktree_session
-            merge_result = self.merge_codex_worktree(
-                base_repo_path=repo_path,
-                worktree_session=worktree_session,
-            )
-            if merge_result.get("merged"):
-                self.emit_event(
-                    "worktree_merged",
-                    {"trigger": trigger, "merged_branch": merge_result.get("merged_branch")},
-                )
-                worktree_session = None
-                conversation_session.set_worktree_session(None)
-                _refresh_statusline()
-                return
-            if merge_result.get("skipped"):
-                self.emit_event(
-                    "worktree_merge_skipped",
-                    {"trigger": trigger, "reason": merge_result.get("reason")},
-                )
-                return
-            self.emit_event(
-                "worktree_merge_failed",
-                {"trigger": trigger, "detail": json.dumps(merge_result, ensure_ascii=False)},
-            )
-
         next_message_seed = initial_message_seed
-        had_user_response = False
         try:
             while True:
                 incoming = self._request_render_message("task", next_message_seed)
                 next_message_seed = None
 
-                if incoming.type is RenderToAgentEventType.EXIT:
-                    if not conversation_session.has_rounds() and not had_user_response:
-                        self.emit_event("plain_text", {"text": "No message provided."})
-                        return {"exit_code": 2, "conversation_log_path": str(conversation_log_path), "latest_session_id": active_session_id}
-                    final_status = "stopped_by_user"
-                    exit_code = 0
+                action, _, early_result = self._handle_user_message(
+                    incoming=incoming,
+                    context=context,
+                    state=state,
+                )
+                if action == "return" and early_result is not None:
+                    return early_result
+                if action == "stop":
                     break
-                if incoming.type is RenderToAgentEventType.MERGE:
-                    _merge_if_requested("/merge")
-                    continue
-                user_message = incoming.data.get("text") if isinstance(incoming.data.get("text"), str) else ""
-
-                goal = user_message
-                route_value, current_message = self._resolve_plan_message(user_message=user_message, goal=goal)
-                session_round_count = 0
-                final_status = "max_rounds_reached"
-                exit_code = 1
-                repeated_message_count = 1
-                previous_message = current_message
-                return_to_task_prompt = False
-
-                if self._emit_routed_message(route_value=route_value, message=current_message):
-                    had_user_response = True
+                if action == "continue":
                     continue
 
-                try:
-                    while True:
-                        if session_round_count >= max_rounds:
-                            break
-                        session_round_count += 1
-                        round_number = session_round_count
-                        self.emit_event("round_message", {"round": round_number, "message": current_message})
-
-                        codex_result = self.run_codex_exec(
-                            task=current_message,
-                            repo_path=repo_path,
-                            codex_bin=codex_bin,
-                            codex_model=codex_model,
-                            skip_git_repo_check=skip_git_repo_check,
-                            full_auto=full_auto,
-                            proxy_env=proxy_env,
-                            clear_proxy_env=clear_proxy_env,
-                            use_git_worktree=use_git_worktree,
-                            timeout_seconds=codex_timeout_seconds,
-                            commit_message_api_key=commit_message_api_key,
-                            commit_message_base_url=commit_message_base_url,
-                            commit_message_model=commit_message_model,
-                            resume_session_id=active_session_id,
-                            worktree_session=worktree_session,
-                        )
-
-                        if isinstance(codex_result.get("worktree_session"), dict):
-                            worktree_session = codex_result["worktree_session"]
-                            conversation_session.set_worktree_session(worktree_session)
-                        round_session_id = SessionManager.normalize_session_id(codex_result.get("session_id")) or active_session_id
-                        if round_session_id:
-                            active_session_id = round_session_id
-
-                        statusline_total_tokens += _extract_total_tokens(codex_result.get("token_usage"))
-                        _refresh_statusline()
-
-                        self._emit_codex_result_events(round_number=round_number, codex_result=codex_result)
-
-                        self.main_agent_loop.record_codex_exchange(codex_task=current_message, codex_result=codex_result)
-                        activity_summary = codex_result.get("activity_summary") or self.freeze_activity_summary(self.new_activity_summary())
-                        self.emit_event(
-                            "round_codex_actions",
-                            {"round": round_number, "summary": self.format_activity_summary(activity_summary)},
-                        )
-                        self.emit_event(
-                            "round_codex_tokens",
-                            {"round": round_number, "summary": self.format_token_usage(codex_result.get("token_usage"))},
-                        )
-
-                        decision = self.main_agent_loop.evaluate_next_step(
-                            goal=goal,
-                            last_task=current_message,
-                            codex_result=codex_result,
-                        )
-                        self.emit_event(
-                            "round_judge",
-                            {"round": round_number, "decision": json.dumps(decision, ensure_ascii=False)},
-                        )
-                        judge_user_prompt = self.main_agent_loop.extract_user_prompt(decision)
-
-                        round_record = {
-                            "round": round_number,
-                            "message": current_message,
-                            "task": current_message,
-                            "codex_returncode": codex_result["returncode"],
-                            "session_id": round_session_id,
-                            "session_id_missing": round_session_id is None,
-                            "codex_token_usage": codex_result.get("token_usage"),
-                            "codex_activity_summary": activity_summary,
-                            "codex_final_message": codex_result["final_message"],
-                            "codex_stderr_tail": "\n".join(codex_result["stderr"].splitlines()[-20:]),
-                            "judge_decision": decision,
-                            "judge_user_prompt": judge_user_prompt,
-                            "worktree_session": worktree_session,
-                            "messages": self.build_round_messages(current_message, codex_result, decision),
-                        }
-                        running_session_id = conversation_session.resolve_latest_session_id(active_session_id)
-                        if round_session_id and not running_session_id:
-                            running_session_id = round_session_id
-                        conversation_session.record_round(
-                            round_record,
-                            goal=goal,
-                            status="running",
-                            codex_session_id=running_session_id,
-                        )
-                        resolved_running_path = self._sync_log_path(
-                            conversation_session=conversation_session,
-                            conversation_log_arg=conversation_log_arg,
-                            sla_session_id=sla_session_id,
-                            conversation_log_path=conversation_log_path,
-                            flush_on_change=True,
-                        )
-                        if resolved_running_path != conversation_log_path:
-                            conversation_log_path = resolved_running_path
-
-                        if decision["done"]:
-                            if judge_user_prompt:
-                                self._record_judge_user_prompt_for_user(judge_user_prompt)
-                                self.emit_event("judge_user_prompt", {"prompt": judge_user_prompt})
-                            while True:
-                                follow_up = self._request_render_message("next_task_after_done")
-                                if follow_up.type is RenderToAgentEventType.EXIT:
-                                    final_status = "done"
-                                    exit_code = 0
-                                    break
-                                if follow_up.type is RenderToAgentEventType.MERGE:
-                                    _merge_if_requested("/merge")
-                                    continue
-                                session_round_count = 0
-                                next_goal = follow_up.data.get("text") if isinstance(follow_up.data.get("text"), str) else ""
-                                goal = next_goal
-                                route_value, current_message = self._resolve_plan_message(user_message=next_goal, goal=goal)
-                                if self._emit_routed_message(route_value=route_value, message=current_message):
-                                    had_user_response = True
-                                    continue
-                                break
-                            if final_status == "done":
-                                break
-                            continue
-
-                        next_message = self._extract_next_message(decision)
-                        if not next_message:
-                            self.emit_event("plain_text", {"text": "\nStop: judge did not provide next_message/next_task."})
-                            final_status = "missing_next_task"
-                            exit_code = 1
-                            break
-                        route_value, current_message = self._resolve_plan_message(user_message=next_message, goal=goal)
-                        if current_message == previous_message:
-                            repeated_message_count += 1
-                        else:
-                            repeated_message_count = 1
-                        previous_message = current_message
-                        if repeated_message_count >= 3:
-                            self.emit_event("plain_text", {"text": "\nStop: detected repeated main-agent output loop."})
-                            final_status = "detected_loop"
-                            exit_code = 1
-                            break
-                        if self._emit_routed_message(route_value=route_value, message=current_message):
-                            had_user_response = True
-                            return_to_task_prompt = True
-                            break
-                        self.main_agent_loop.set_current_message(current_message)
-                except KeyboardInterrupt:
-                    self.append_prompt_history("task", self.task_cancelled_history_entry)
-                    self.emit_event("plain_text", {"text": "\nLoop interrupted by Ctrl+C. Returning to task prompt."})
-                    session_round_count = 0
-                    continue
-
+                return_to_task_prompt, should_stop = self._execute_task_rounds(context=context, state=state)
+                if should_stop:
+                    break
                 if return_to_task_prompt:
-                    session_round_count = 0
+                    state.session_round_count = 0
                     continue
-
-                if final_status == "max_rounds_reached":
-                    self.emit_event("plain_text", {"text": "\nStop: reached max rounds."})
-                session_round_count = 0
                 break
         finally:
             self.emit_event("statusline_clear", {})
-
-        latest_session_id = conversation_session.resolve_latest_session_id(active_session_id)
-        conversation_session.update_conversation(
-            goal=goal,
-            status=final_status,
-            codex_session_id=latest_session_id,
-        )
-        resolved_final_path = self._sync_log_path(
-            conversation_session=conversation_session,
-            conversation_log_arg=conversation_log_arg,
-            sla_session_id=sla_session_id,
-            conversation_log_path=conversation_log_path,
-            flush_on_change=False,
-        )
-        if resolved_final_path != conversation_log_path:
-            conversation_log_path = resolved_final_path
-        conversation_session.flush()
-        self.emit_event("conversation_log_written", {"path": str(conversation_log_path)})
-        self.emit_event("conversation_json_endpoint", {})
-
-        return {
-            "exit_code": exit_code,
-            "conversation_log_path": str(conversation_log_path),
-            "latest_session_id": latest_session_id,
-            "worktree_session": worktree_session,
-        }
+        return self._save_context(context=context, state=state)

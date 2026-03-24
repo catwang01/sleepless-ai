@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from openai import OpenAI
+from pydantic import BaseModel, ConfigDict, Field
 
 from sla.command.init_command import run_init_command
 from sla.command.run_command import run_loop
@@ -637,24 +638,46 @@ def _commit_codex_worktree_changes(
     }
 
 
-def merge_codex_worktree(
+class MergeWorktreeContext(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    base_repo_path: Path
+    worktree_path: Path
+    branch: str
+    main_branch: str
+    main_ref_before: str | None
+    worktree_ref: str
+
+
+class MergeWorktreeState(BaseModel):
+    rebase_conflicts: list[str] = Field(default_factory=list)
+    merge_conflicts: list[str] = Field(default_factory=list)
+    rebase_resolution_log: list[dict[str, str]] = Field(default_factory=list)
+    merge_resolution_log: list[dict[str, str]] = Field(default_factory=list)
+
+
+MergeWorktreeContext.model_rebuild()
+
+
+def _collect_files_to_merge(
+    *,
     base_repo_path: Path,
     worktree_session: dict[str, Any] | None,
-) -> dict[str, Any]:
+) -> tuple[MergeWorktreeContext | None, dict[str, Any] | None]:
     if worktree_session is None:
-        return {"merged": False, "skipped": True, "reason": "no_active_worktree"}
+        return None, {"merged": False, "skipped": True, "reason": "no_active_worktree"}
 
     worktree_path_value = worktree_session.get("path")
     branch = worktree_session.get("branch")
     if not isinstance(worktree_path_value, str) or not worktree_path_value.strip():
-        return {"merged": False, "skipped": True, "reason": "missing_worktree_path"}
+        return None, {"merged": False, "skipped": True, "reason": "missing_worktree_path"}
     if not isinstance(branch, str) or not branch.strip():
-        return {"merged": False, "skipped": True, "reason": "missing_worktree_branch"}
+        return None, {"merged": False, "skipped": True, "reason": "missing_worktree_branch"}
 
     worktree_path = Path(worktree_path_value)
     main_branch = _current_branch(base_repo_path)
     if not isinstance(main_branch, str) or not main_branch.strip():
-        return {
+        return None, {
             "merged": False,
             "error": "unable to resolve current main branch",
         }
@@ -662,127 +685,147 @@ def merge_codex_worktree(
     main_ref_before = _resolve_ref(base_repo_path, main_branch)
     worktree_ref = _resolve_ref(base_repo_path, branch)
     if not worktree_ref:
-        return {
+        return None, {
             "merged": False,
             "error": "unable to resolve worktree branch ref",
             "branch": branch,
         }
 
-    rebase_result = _git_cmd(["rebase", "-X", "theirs", branch], cwd=base_repo_path)
-    rebase_conflicts: list[str] = []
-    rebase_resolution_log: list[dict[str, str]] = []
-    merge_resolution_log: list[dict[str, str]] = []
+    context = MergeWorktreeContext(
+        base_repo_path=base_repo_path,
+        worktree_path=worktree_path,
+        branch=branch,
+        main_branch=main_branch,
+        main_ref_before=main_ref_before,
+        worktree_ref=worktree_ref,
+    )
+    return context, None
+
+
+def _merge_file_content(context: MergeWorktreeContext, state: MergeWorktreeState) -> dict[str, Any] | None:
+    rebase_result = _git_cmd(["rebase", "-X", "theirs", context.branch], cwd=context.base_repo_path)
     if rebase_result.returncode != 0:
-        rebase_conflicts = _list_conflicted_files(base_repo_path)
-        if not rebase_conflicts:
-            _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
+        state.rebase_conflicts = _list_conflicted_files(context.base_repo_path)
+        if not state.rebase_conflicts:
+            _git_cmd(["rebase", "--abort"], cwd=context.base_repo_path)
             return {
                 "merged": False,
                 "error": "git rebase failed",
                 "returncode": rebase_result.returncode,
                 "stdout": rebase_result.stdout,
                 "stderr": rebase_result.stderr,
-                "branch": branch,
-                "main_branch": main_branch,
-                "rebase_resolution_log": rebase_resolution_log,
-                "merge_resolution_log": merge_resolution_log,
+                "branch": context.branch,
+                "main_branch": context.main_branch,
+                "rebase_resolution_log": state.rebase_resolution_log,
+                "merge_resolution_log": state.merge_resolution_log,
             }
         initial_ok, initial_err, decisions = _auto_resolve_conflicted_files(
-            base_repo_path,
-            rebase_conflicts,
+            context.base_repo_path,
+            state.rebase_conflicts,
             default_side="theirs",
             phase="rebase",
         )
-        rebase_resolution_log.extend(decisions)
+        state.rebase_resolution_log.extend(decisions)
         if not initial_ok:
-            _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
+            _git_cmd(["rebase", "--abort"], cwd=context.base_repo_path)
             return {
                 "merged": False,
                 "error": "git rebase conflict resolution failed",
                 "stderr": initial_err,
-                "branch": branch,
-                "main_branch": main_branch,
-                "rebase_conflicts": sorted(set(rebase_conflicts)),
-                "rebase_resolution_log": rebase_resolution_log,
-                "merge_resolution_log": merge_resolution_log,
+                "branch": context.branch,
+                "main_branch": context.main_branch,
+                "rebase_conflicts": sorted(set(state.rebase_conflicts)),
+                "rebase_resolution_log": state.rebase_resolution_log,
+                "merge_resolution_log": state.merge_resolution_log,
             }
         rebase_ok, resolved_rebase_conflicts, rebase_err = _continue_rebase_with_conflict_resolution(
-            base_repo_path,
-            decision_log=rebase_resolution_log,
+            context.base_repo_path,
+            decision_log=state.rebase_resolution_log,
         )
-        rebase_conflicts = sorted(set(rebase_conflicts + resolved_rebase_conflicts))
+        state.rebase_conflicts = sorted(set(state.rebase_conflicts + resolved_rebase_conflicts))
         if not rebase_ok:
-            _git_cmd(["rebase", "--abort"], cwd=base_repo_path)
+            _git_cmd(["rebase", "--abort"], cwd=context.base_repo_path)
             return {
                 "merged": False,
                 "error": "git rebase conflict resolution failed",
                 "stderr": rebase_err,
-                "branch": branch,
-                "main_branch": main_branch,
-                "rebase_conflicts": rebase_conflicts,
-                "rebase_resolution_log": rebase_resolution_log,
-                "merge_resolution_log": merge_resolution_log,
+                "branch": context.branch,
+                "main_branch": context.main_branch,
+                "rebase_conflicts": state.rebase_conflicts,
+                "rebase_resolution_log": state.rebase_resolution_log,
+                "merge_resolution_log": state.merge_resolution_log,
             }
 
-    merge_result = _git_cmd(["merge", "--squash", branch], cwd=base_repo_path)
-    merge_conflicts: list[str] = []
+    merge_result = _git_cmd(["merge", "--squash", context.branch], cwd=context.base_repo_path)
     if merge_result.returncode != 0:
-        merge_conflicts = _list_conflicted_files(base_repo_path)
-        if not merge_conflicts:
+        state.merge_conflicts = _list_conflicted_files(context.base_repo_path)
+        if not state.merge_conflicts:
             return {
                 "merged": False,
                 "error": "git merge failed",
                 "returncode": merge_result.returncode,
                 "stdout": merge_result.stdout,
                 "stderr": merge_result.stderr,
-                "branch": branch,
-                "main_branch": main_branch,
-                "main_ref_before": main_ref_before,
-                "worktree_ref": worktree_ref,
-                "rebase_conflicts": rebase_conflicts,
-                "rebase_resolution_log": rebase_resolution_log,
-                "merge_resolution_log": merge_resolution_log,
+                "branch": context.branch,
+                "main_branch": context.main_branch,
+                "main_ref_before": context.main_ref_before,
+                "worktree_ref": context.worktree_ref,
+                "rebase_conflicts": state.rebase_conflicts,
+                "rebase_resolution_log": state.rebase_resolution_log,
+                "merge_resolution_log": state.merge_resolution_log,
             }
 
         ok, err, merge_decisions = _auto_resolve_conflicted_files(
-            base_repo_path,
-            merge_conflicts,
+            context.base_repo_path,
+            state.merge_conflicts,
             default_side="ours",
             phase="merge",
         )
-        merge_resolution_log.extend(merge_decisions)
+        state.merge_resolution_log.extend(merge_decisions)
         if not ok:
             return {
                 "merged": False,
                 "error": "git merge conflict resolution failed",
                 "stderr": err,
-                "branch": branch,
-                "main_branch": main_branch,
-                "rebase_conflicts": rebase_conflicts,
-                "merge_conflicts": merge_conflicts,
-                "rebase_resolution_log": rebase_resolution_log,
-                "merge_resolution_log": merge_resolution_log,
+                "branch": context.branch,
+                "main_branch": context.main_branch,
+                "rebase_conflicts": state.rebase_conflicts,
+                "merge_conflicts": state.merge_conflicts,
+                "rebase_resolution_log": state.rebase_resolution_log,
+                "merge_resolution_log": state.merge_resolution_log,
             }
+    return None
 
-    merge_commit = _git_cmd(["commit", "--no-edit"], cwd=base_repo_path)
+
+def _write_merged_files(
+    context: MergeWorktreeContext,
+    state: MergeWorktreeState,
+) -> tuple[str | None, dict[str, Any] | None]:
+    merge_commit = _git_cmd(["commit", "--no-edit"], cwd=context.base_repo_path)
     if merge_commit.returncode != 0:
-        return {
+        return None, {
             "merged": False,
             "error": "git merge commit failed",
             "returncode": merge_commit.returncode,
             "stdout": merge_commit.stdout,
             "stderr": merge_commit.stderr,
-            "branch": branch,
-            "main_branch": main_branch,
-            "rebase_conflicts": rebase_conflicts,
-            "merge_conflicts": merge_conflicts,
-            "rebase_resolution_log": rebase_resolution_log,
-            "merge_resolution_log": merge_resolution_log,
+            "branch": context.branch,
+            "main_branch": context.main_branch,
+            "rebase_conflicts": state.rebase_conflicts,
+            "merge_conflicts": state.merge_conflicts,
+            "rebase_resolution_log": state.rebase_resolution_log,
+            "merge_resolution_log": state.merge_resolution_log,
         }
+    return _resolve_ref(context.base_repo_path, context.main_branch), None
 
-    main_ref_after = _resolve_ref(base_repo_path, main_branch)
 
-    remove_result = _git_cmd(["worktree", "remove", str(worktree_path), "--force"], cwd=base_repo_path)
+def _cleanup_temp_files(
+    context: MergeWorktreeContext,
+    state: MergeWorktreeState,
+    *,
+    main_ref_after: str | None,
+) -> dict[str, Any] | None:
+    remove_result = _git_cmd(["worktree", "remove", str(context.worktree_path), "--force"], cwd=context.base_repo_path)
     if remove_result.returncode != 0:
         return {
             "merged": False,
@@ -790,30 +833,57 @@ def merge_codex_worktree(
             "returncode": remove_result.returncode,
             "stdout": remove_result.stdout,
             "stderr": remove_result.stderr,
-            "worktree_path": str(worktree_path),
-            "branch": branch,
-            "main_branch": main_branch,
-            "main_ref_before": main_ref_before,
+            "worktree_path": str(context.worktree_path),
+            "branch": context.branch,
+            "main_branch": context.main_branch,
+            "main_ref_before": context.main_ref_before,
             "main_ref_after": main_ref_after,
-            "worktree_ref": worktree_ref,
-            "rebase_conflicts": rebase_conflicts,
-            "merge_conflicts": merge_conflicts,
-            "rebase_resolution_log": rebase_resolution_log,
-            "merge_resolution_log": merge_resolution_log,
+            "worktree_ref": context.worktree_ref,
+            "rebase_conflicts": state.rebase_conflicts,
+            "merge_conflicts": state.merge_conflicts,
+            "rebase_resolution_log": state.rebase_resolution_log,
+            "merge_resolution_log": state.merge_resolution_log,
         }
+    return None
+
+
+def merge_codex_worktree(
+    base_repo_path: Path,
+    worktree_session: dict[str, Any] | None,
+) -> dict[str, Any]:
+    context, early_result = _collect_files_to_merge(
+        base_repo_path=base_repo_path,
+        worktree_session=worktree_session,
+    )
+    if early_result is not None:
+        return early_result
+    assert context is not None
+
+    state = MergeWorktreeState()
+    merge_error = _merge_file_content(context, state)
+    if merge_error is not None:
+        return merge_error
+
+    main_ref_after, write_error = _write_merged_files(context, state)
+    if write_error is not None:
+        return write_error
+
+    cleanup_error = _cleanup_temp_files(context, state, main_ref_after=main_ref_after)
+    if cleanup_error is not None:
+        return cleanup_error
 
     return {
         "merged": True,
-        "merged_branch": branch,
-        "main_branch": main_branch,
-        "main_ref_before": main_ref_before,
+        "merged_branch": context.branch,
+        "main_branch": context.main_branch,
+        "main_ref_before": context.main_ref_before,
         "main_ref_after": main_ref_after,
-        "worktree_ref": worktree_ref,
-        "rebase_conflicts": rebase_conflicts,
-        "merge_conflicts": merge_conflicts,
-        "rebase_resolution_log": rebase_resolution_log,
-        "merge_resolution_log": merge_resolution_log,
-        "removed_worktree_path": str(worktree_path),
+        "worktree_ref": context.worktree_ref,
+        "rebase_conflicts": state.rebase_conflicts,
+        "merge_conflicts": state.merge_conflicts,
+        "rebase_resolution_log": state.rebase_resolution_log,
+        "merge_resolution_log": state.merge_resolution_log,
+        "removed_worktree_path": str(context.worktree_path),
     }
 
 
